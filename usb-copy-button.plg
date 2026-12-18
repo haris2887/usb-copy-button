@@ -1,0 +1,510 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name       "usb-copy-button">
+<!ENTITY author     "haris2887">
+<!ENTITY version    "2026.12.18">
+<!ENTITY launch     "Settings/USBCopyButton">
+<!ENTITY repo       "haris2887/usb-copy-button">
+<!ENTITY pluginURL  "https://raw.githubusercontent.com/&repo;/main/usb-copy-button.plg">
+<!ENTITY support    "https://forums.unraid.net/">
+<!ENTITY binurl     "https://github.com/&repo;/releases/download/v&version;/usbbtn-x86_64">
+<!ENTITY srcurl     "https://raw.githubusercontent.com/&repo;/v&version;/src/usbbtn.c">
+<!ENTITY binsha256  "none">
+<!ENTITY plugdir    "/usr/local/emhttp/plugins/&name;">
+<!ENTITY bootdir    "/boot/config/plugins/&name;">
+]>
+
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" support="&support;" min="6.12.0">
+
+<CHANGES>
+###2026.12.18
+- Prebuilt binary download with checksum verification, falling back to a local compiler or Docker.
+- Hardware self-test before the service starts, and a check that the QNAP-EC driver is loaded.
+</CHANGES>
+
+<!-- Release details read by the scripts (values come from the entities above) -->
+<FILE Name="&bootdir;/release.info" Mode="0644">
+<INLINE>VERSION="&version;"
+BIN_URL="&binurl;"
+BIN_SHA256="&binsha256;"
+SRC_URL="&srcurl;"
+</INLINE>
+</FILE>
+
+<!-- Service control: start, stop, restart, status, build -->
+<FILE Name="&plugdir;/scripts/rc.usbbtn" Mode="0755">
+<INLINE><![CDATA[
+#!/bin/bash
+NAME="usb-copy-button"
+BOOT="/boot/config/plugins/$NAME"
+PLUG="/usr/local/emhttp/plugins/$NAME"
+CFG="$BOOT/$NAME.cfg"
+INFO="$BOOT/release.info"
+SRC="$BOOT/src/usbbtn.c"
+CACHED="$BOOT/usbbtn"
+STAMP="$BOOT/usbbtn.stamp"
+HOW="$BOOT/usbbtn.how"
+BIN="/usr/local/bin/usbbtn"
+LIB="/usr/lib/libuLinux_hal.so"
+HANDLER="$PLUG/scripts/on-press.sh"
+WORK="/tmp/$NAME-build"
+
+VERSION=""
+BIN_URL=""
+BIN_SHA256=""
+SRC_URL=""
+[ -f "$INFO" ] && . "$INFO"
+
+say() {
+  echo "$1"
+  logger -t "$NAME" "$1"
+}
+
+cfg_get() {
+  local v
+  v=$(grep -m1 "^$1=" "$CFG" 2>/dev/null | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//')
+  if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
+}
+
+is_running() {
+  pgrep -x usbbtn >/dev/null 2>&1
+}
+
+# Runs the binary's --version flag, with a timeout so a bad binary can never hang us.
+binary_works() {
+  [ -x "$1" ] && timeout 5 "$1" --version >/dev/null 2>&1
+}
+
+# $1 = candidate file (in $WORK), $2 = how it was obtained
+accept_binary() {
+  chmod 755 "$1"
+  if binary_works "$1"; then
+    cp -f "$1" "$CACHED"
+    echo "$VERSION" > "$STAMP"
+    echo "$2" > "$HOW"
+    say "Watcher ready ($2)"
+    return 0
+  fi
+  say "The $2 binary does not run on this system"
+  return 1
+}
+
+get_source() {
+  mkdir -p "$BOOT/src" "$WORK"
+  if [ -n "$SRC_URL" ] && curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 -o "$WORK/usbbtn.c.new" "$SRC_URL" && [ -s "$WORK/usbbtn.c.new" ]; then
+    cp -f "$WORK/usbbtn.c.new" "$SRC"
+    return 0
+  fi
+  if [ -s "$SRC" ]; then
+    say "Could not download the source, using the copy already on the flash drive"
+    return 0
+  fi
+  say "Could not get the watcher source (no internet access?)"
+  return 1
+}
+
+try_download() {
+  if [ -z "$BIN_URL" ] || [ -z "$BIN_SHA256" ] || [ "$BIN_SHA256" = "none" ]; then
+    say "No checksum is configured for a prebuilt binary, skipping the download"
+    return 1
+  fi
+  say "Downloading the prebuilt watcher"
+  if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 -o "$WORK/usbbtn.dl" "$BIN_URL"; then
+    say "Download failed ($BIN_URL)"
+    return 1
+  fi
+  local got
+  got=$(sha256sum "$WORK/usbbtn.dl" | cut -d' ' -f1)
+  if [ "$got" != "$BIN_SHA256" ]; then
+    say "Checksum mismatch on the downloaded binary, discarding it (expected $BIN_SHA256, got $got)"
+    rm -f "$WORK/usbbtn.dl"
+    return 1
+  fi
+  accept_binary "$WORK/usbbtn.dl" "prebuilt download"
+}
+
+try_native() {
+  if ! command -v gcc >/dev/null 2>&1; then
+    say "No local C compiler found, skipping the native build"
+    return 1
+  fi
+  get_source || return 1
+  say "Building with the local compiler"
+  if ! gcc -O2 -Wall -rdynamic -DUSBBTN_VERSION=\"$VERSION\" -o "$WORK/usbbtn.native" "$SRC" -ldl; then
+    say "Native build failed"
+    return 1
+  fi
+  accept_binary "$WORK/usbbtn.native" "built locally"
+}
+
+try_docker() {
+  if ! command -v docker >/dev/null 2>&1; then
+    say "Docker is not installed, skipping the container build"
+    return 1
+  fi
+  if ! timeout 15 docker info >/dev/null 2>&1; then
+    say "Docker is not running, skipping the container build"
+    return 1
+  fi
+  get_source || return 1
+  cp -f "$SRC" "$WORK/usbbtn.c"
+  cat > "$WORK/docker-build.sh" << EOS
+#!/bin/bash
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq gcc libc6-dev >/dev/null
+gcc -O2 -Wall -rdynamic -DUSBBTN_VERSION='"$VERSION"' -o /work/usbbtn.docker /work/usbbtn.c -ldl
+EOS
+  say "Building in a temporary Debian container (needs internet access)"
+  if ! timeout 900 docker run --rm -v "$WORK":/work debian:bookworm-slim bash /work/docker-build.sh; then
+    say "Container build failed"
+    return 1
+  fi
+  accept_binary "$WORK/usbbtn.docker" "built in Docker"
+}
+
+# Usage: do_build [force]
+do_build() {
+  mkdir -p "$BOOT" "$WORK"
+  rm -f "$WORK/usbbtn.dl" "$WORK/usbbtn.native" "$WORK/usbbtn.docker"
+
+  if [ "$1" != "force" ] && [ -f "$CACHED" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$VERSION" ]; then
+    echo "Watcher binary is already current ($(cat "$HOW" 2>/dev/null))"
+    return 0
+  fi
+
+  try_download && return 0
+  try_native && return 0
+  try_docker && return 0
+
+  say "Could not obtain the watcher binary. Any one of these will fix it:"
+  say "  1. Connect the server to the internet and run: $PLUG/scripts/rc.usbbtn build force"
+  say "  2. Install a C compiler and run the same command"
+  say "  3. Start Docker and run the same command"
+  return 1
+}
+
+do_start() {
+  if [ "$(cfg_get SERVICE enable)" != "enable" ]; then
+    say "Service is disabled in the settings, not starting"
+    return 0
+  fi
+
+  if ! lsmod | grep -q '^qnap_ec'; then
+    say "The qnap_ec kernel module is not loaded. Install the QNAP-EC plugin and check that it detects your controller."
+    return 1
+  fi
+
+  if [ ! -e "$LIB" ]; then
+    say "libuLinux_hal.so was not found at $LIB. It is provided by the QNAP-EC plugin."
+    return 1
+  fi
+
+  if is_running; then
+    say "Already running"
+    return 0
+  fi
+
+  if [ ! -f "$CACHED" ]; then
+    do_build || return 1
+  fi
+
+  cp -f "$CACHED" "$BIN"
+  chmod 755 "$BIN"
+
+  if ! binary_works "$BIN"; then
+    say "The stored watcher does not run on this system, getting a new one"
+    do_build force || return 1
+    cp -f "$CACHED" "$BIN"
+    chmod 755 "$BIN"
+  fi
+
+  local probe rc
+  probe=$(timeout 10 "$BIN" --probe 2>&1)
+  rc=$?
+  if [ $rc -ne 0 ]; then
+    say "Hardware self-test failed (code $rc): $probe"
+    say "This model may not support the USB copy button through this method, not starting"
+    return 1
+  fi
+  say "Self-test passed: $probe"
+
+  nohup "$BIN" "$HANDLER" >/dev/null 2>&1 &
+  sleep 1
+  if is_running; then
+    say "Watcher started"
+  else
+    say "Watcher failed to start, see the system log (tag usbbtn)"
+    return 1
+  fi
+}
+
+do_stop() {
+  if is_running; then
+    pkill -x usbbtn
+    sleep 1
+    say "Watcher stopped"
+  else
+    echo "Not running"
+  fi
+}
+
+case "$1" in
+  start)   do_start ;;
+  stop)    do_stop ;;
+  restart) do_stop; do_start ;;
+  build)   do_build "$2" ;;
+  status)
+    if is_running; then echo "running"; else echo "stopped"; fi
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|build [force]|status}"
+    exit 1
+    ;;
+esac
+]]></INLINE>
+</FILE>
+
+<!-- Run by the settings page after Apply -->
+<FILE Name="&plugdir;/scripts/apply.sh" Mode="0755">
+<INLINE><![CDATA[
+#!/bin/bash
+/usr/local/emhttp/plugins/usb-copy-button/scripts/rc.usbbtn restart
+]]></INLINE>
+</FILE>
+
+<!-- Run by the watcher when the button is pressed -->
+<FILE Name="&plugdir;/scripts/on-press.sh" Mode="0755">
+<INLINE><![CDATA[
+#!/bin/bash
+# Called by usbbtn when the front USB copy button is pressed.
+# Copies every mounted USB drive (mounted by Unassigned Devices under
+# /mnt/disks) to the array. Direction: USB -> NAS. The USB drive is only read.
+
+NAME="usb-copy-button"
+CFG="/boot/config/plugins/$NAME/$NAME.cfg"
+LOCK_FILE="/var/run/usb-copy.lock"
+TAG="usb-copy"
+NOTIFY="/usr/local/emhttp/webGui/scripts/notify"
+
+log() {
+  logger -t "$TAG" "$1"
+}
+
+notify() {
+  # $1 = importance (normal, warning or alert), $2 = subject, $3 = description
+  "$NOTIFY" -e "USB Copy" -s "$2" -d "$3" -i "$1"
+}
+
+cfg_get() {
+  local v
+  v=$(grep -m1 "^$1=" "$CFG" 2>/dev/null | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//')
+  if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
+}
+
+DEST_BASE=$(cfg_get DEST_BASE "/mnt/user/backups/usb-copy")
+
+# Safety checks on the destination. It must be under /mnt, must not contain
+# "..", and its top-level folder (for example the share) must already exist,
+# so a typo can never create a new share by accident.
+case "$DEST_BASE" in
+  /mnt/*) ;;
+  *)
+    notify alert "USB copy: invalid destination" "Destination $DEST_BASE must be under /mnt."
+    log "Invalid destination $DEST_BASE"
+    exit 1
+    ;;
+esac
+case "$DEST_BASE" in
+  *..*)
+    notify alert "USB copy: invalid destination" "Destination must not contain '..'."
+    log "Invalid destination $DEST_BASE"
+    exit 1
+    ;;
+esac
+TOP=$(echo "$DEST_BASE" | cut -d/ -f1-4)
+if [ ! -d "$TOP" ]; then
+  notify alert "USB copy: destination missing" "$TOP does not exist. Create the share first or change the destination in the plugin settings."
+  log "Destination top-level folder $TOP does not exist"
+  exit 1
+fi
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  log "Another copy is already running, exiting"
+  exit 0
+fi
+
+log "Button pressed, looking for mounted USB drives"
+copied=0
+failed=0
+
+for mnt in /mnt/disks/*/; do
+  mnt="${mnt%/}"
+  [ -d "$mnt" ] || continue
+  mountpoint -q "$mnt" || continue
+
+  src_dev=$(findmnt -n -o SOURCE --target "$mnt")
+  [ -n "$src_dev" ] || continue
+
+  parent=$(lsblk -no PKNAME "$src_dev" 2>/dev/null | head -n 1)
+  [ -n "$parent" ] || parent=$(basename "$src_dev")
+
+  # Only copy from USB-attached disks, never internal SATA or NVMe drives.
+  if ! readlink -f "/sys/block/$parent" | grep -q '/usb'; then
+    continue
+  fi
+
+  name=$(basename "$mnt")
+  dest="$DEST_BASE/$name"
+  mkdir -p "$dest" || { failed=$((failed + 1)); continue; }
+
+  log "Copying $mnt to $dest"
+  if rsync -rt --modify-window=2 --no-perms --no-owner --no-group \
+       --exclude='System Volume Information' --exclude='$RECYCLE.BIN' --exclude='.Trash-*' \
+       "$mnt/" "$dest/"; then
+    chown -R nobody:users "$dest"
+    chmod -R u=rwX,g=rwX,o=rX "$dest"
+    copied=$((copied + 1))
+    log "Finished $mnt"
+  else
+    failed=$((failed + 1))
+    log "rsync reported errors for $mnt"
+  fi
+done
+
+sync
+
+if [ "$copied" -eq 0 ] && [ "$failed" -eq 0 ]; then
+  notify warning "USB copy: nothing to copy" "No USB drive mounted under /mnt/disks was found."
+elif [ "$failed" -gt 0 ]; then
+  notify alert "USB copy finished with errors" "Copied: $copied drive(s). Failed: $failed. See the system log (tag usb-copy)."
+else
+  notify normal "USB copy finished" "Copied $copied drive(s) to $DEST_BASE."
+fi
+]]></INLINE>
+</FILE>
+
+<!-- Array start hook -->
+<FILE Name="&plugdir;/event/started" Mode="0755">
+<INLINE><![CDATA[
+#!/bin/bash
+/usr/local/emhttp/plugins/usb-copy-button/scripts/rc.usbbtn start
+]]></INLINE>
+</FILE>
+
+<!-- Array stop hook -->
+<FILE Name="&plugdir;/event/stopping_svcs" Mode="0755">
+<INLINE><![CDATA[
+#!/bin/bash
+/usr/local/emhttp/plugins/usb-copy-button/scripts/rc.usbbtn stop
+]]></INLINE>
+</FILE>
+
+<!-- Settings page -->
+<FILE Name="&plugdir;/USBCopyButton.page" Mode="0644">
+<INLINE><![CDATA[
+Menu="Utilities"
+Title="USB Copy Button"
+Icon="usb"
+---
+<?PHP
+$name = "usb-copy-button";
+$boot = "/boot/config/plugins/$name";
+$cfgfile = "$boot/$name.cfg";
+$cfg = is_file($cfgfile) ? parse_ini_file($cfgfile) : [];
+$service = $cfg['SERVICE'] ?? 'enable';
+$dest = $cfg['DEST_BASE'] ?? '/mnt/user/backups/usb-copy';
+$running = trim((string)shell_exec("pgrep -x usbbtn 2>/dev/null")) !== '';
+$built = is_file("$boot/usbbtn");
+$how = is_file("$boot/usbbtn.how") ? trim(file_get_contents("$boot/usbbtn.how")) : '';
+$hasmod = trim((string)shell_exec("lsmod 2>/dev/null | grep '^qnap_ec'")) !== '';
+$haslib = is_file('/usr/lib/libuLinux_hal.so');
+$log = (string)shell_exec("grep -E 'usbbtn|usb-copy' /var/log/syslog 2>/dev/null | tail -n 15");
+?>
+<form markdown="1" method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="usb-copy-button/usb-copy-button.cfg">
+<input type="hidden" name="#command" value="/usr/local/emhttp/plugins/usb-copy-button/scripts/apply.sh">
+
+_(Watcher status)_:
+: <?=$running ? "Running" : "Stopped"?>
+
+_(Watcher binary)_:
+: <?=$built ? "Ready (" . htmlspecialchars($how) . ")" : "Missing (run rc.usbbtn build force from a terminal, see the activity log below)"?>
+
+_(QNAP-EC driver loaded)_:
+: <?=$hasmod ? "Yes" : "No (install the QNAP-EC plugin)"?>
+
+_(QNAP library present)_:
+: <?=$haslib ? "Yes" : "No (it is provided by the QNAP-EC plugin)"?>
+
+_(Service)_:
+: <select name="SERVICE" size="1">
+  <?=mk_option($service, "enable", _("Enabled"))?>
+  <?=mk_option($service, "disable", _("Disabled"))?>
+  </select>
+
+_(Destination folder)_:
+: <input type="text" name="DEST_BASE" maxlength="200" value="<?=htmlspecialchars($dest)?>" style="width:30em">
+
+&nbsp;
+: <input type="submit" value="_(Apply)_"><input type="button" value="_(Done)_" onclick="done()">
+</form>
+
+_(Recent activity)_:
+: <pre><?=htmlspecialchars($log)?></pre>
+]]></INLINE>
+</FILE>
+
+<!-- Install script: default config, get the binary, start if the array is up -->
+<FILE Run="/bin/bash">
+<INLINE><![CDATA[
+NAME="usb-copy-button"
+BOOT="/boot/config/plugins/$NAME"
+PLUG="/usr/local/emhttp/plugins/$NAME"
+RC="$PLUG/scripts/rc.usbbtn"
+
+mkdir -p "$BOOT/src"
+chmod 755 "$PLUG"/scripts/* "$PLUG"/event/*
+
+if [ ! -f "$BOOT/$NAME.cfg" ]; then
+  cat > "$BOOT/$NAME.cfg" << 'CFG'
+SERVICE="enable"
+DEST_BASE="/mnt/user/backups/usb-copy"
+CFG
+  echo "Created default settings"
+fi
+
+if ! "$RC" build; then
+  echo ""
+  echo "WARNING: the plugin is installed, but the watcher binary could not be obtained."
+  echo "The messages above explain how to fix that. Nothing will run until it is fixed."
+  echo ""
+fi
+
+# If the array is already started (plugin installed from the UI), start now.
+if mdcmd status 2>/dev/null | grep -q "mdState=STARTED"; then
+  "$RC" start
+fi
+
+echo "usb-copy-button installed. Settings are under Settings, USB Copy Button."
+]]></INLINE>
+</FILE>
+
+<!-- Remove script -->
+<FILE Run="/bin/bash" Method="remove">
+<INLINE><![CDATA[
+pkill -x usbbtn
+rm -rf /usr/local/emhttp/plugins/usb-copy-button
+rm -f /usr/local/bin/usbbtn
+rm -rf /boot/config/plugins/usb-copy-button/src
+rm -f /boot/config/plugins/usb-copy-button/usbbtn
+rm -f /boot/config/plugins/usb-copy-button/usbbtn.stamp
+rm -f /boot/config/plugins/usb-copy-button/usbbtn.how
+rm -f /boot/config/plugins/usb-copy-button/release.info
+echo "usb-copy-button removed (your settings file was kept)."
+]]></INLINE>
+</FILE>
+
+</PLUGIN>
