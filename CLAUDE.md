@@ -4,16 +4,17 @@ Read this first. It is the entry point; the details live in `docs/`.
 
 ## What this project is
 
-An Unraid plugin that makes the **front-panel USB copy button** of QNAP NAS units work when the unit runs Unraid instead of QTS. Pressing the button copies every USB drive that Unassigned Devices has mounted into a configurable share (direction USB to NAS, incremental, nothing is ever deleted).
+An Unraid plugin that makes the **front-panel USB copy button** of QNAP NAS units work when the unit runs Unraid instead of QTS. Pressing the button runs the user's own script (the main function; typically a restic backup of the USB drive, with the exit code and last output shown as an Unraid notification), or optionally copies every USB drive that Unassigned Devices has mounted into a configurable share (direction USB to NAS, incremental, nothing is ever deleted).
 
 The maintainer wants to **distribute it widely** (Unraid Community Applications). That drives the priorities: simple install for people who are not developers, no compiler or Docker needed on end-user machines, clear error messages, and conservative handling of hardware we have not tested.
 
 Origin: the project was developed in a long chat session (reverse engineering, then a working proof of concept, then the plugin). Everything the chat established is written down in `docs/`. There is no other source of history.
 
-## Status (2026-12-18)
+## Status (2026-12-21)
 
 - **Verified on real hardware (QNAP TS-464):** reading the button through QNAP's own library function `ec_sys_get_usb_button`. Output went 0 to 1 on press and back to 0 on release, including quick taps, polled every 250 ms.
-- **Written but never run anywhere:** the full watcher loop with handler spawning, `--version` and `--probe`, `on-press.sh`, `rc.usbbtn`, the settings page, the event hooks, the `.plg` as a whole, and the GitHub Actions workflow. The code was reviewed but not executed. Treat all of it as untested until `docs/TESTING.md` has been walked through on the TS-464.
+- **Also verified on the TS-464 (2026-12-18 to 2026-12-21 test run):** the full watcher loop and handler spawn, `--version` and `--probe`, the Docker build fallback, the built-in copy (vfat stick, incremental, overlap guard, ownership), the destination safety checks, `rc.usbbtn` failure handling, the settings page Apply, remove and reinstall. Results are in `docs/STATUS-AND-NEXT-STEPS.md`.
+- **Written but not run on hardware:** script mode (`MODE="script"`, the new main function; its handler logic was tested only with stubs on a Mac), the new settings fields, array stop/start and reboot behaviour, the prebuilt-download path, the GitHub Actions workflow, NTFS and exFAT sticks, two sticks at once. Treat these as untested until `docs/TESTING.md` (steps 8, 10, 13) has been walked through.
 - Details and the ordered to-do list: `docs/STATUS-AND-NEXT-STEPS.md`.
 
 ## Repository layout
@@ -31,7 +32,7 @@ docs/TESTING.md                on-device test plan with exact commands
 docs/STATUS-AND-NEXT-STEPS.md  tested vs untested, known risks, roadmap, release procedure
 ```
 
-The placeholder `YOUR-GITHUB-USER` appears in the `author` and `repo` entities at the top of `usb-copy-button.plg`. Replace it once the repo exists.
+The repository is `haris2887/usb-copy-button` (public). The `author` and `repo` entities in `usb-copy-button.plg` are set to it.
 
 ## The essential technical facts
 

@@ -1,6 +1,6 @@
 # Status and next steps
 
-State as of 2026-12-18, at the end of the chat session that produced this repository.
+State as of 2026-12-21. The first on-device test run on the TS-464 took place 2026-12-18 to 2026-12-21 (see "Hardware test results" below).
 
 ## What has actually been verified
 
@@ -13,7 +13,28 @@ State as of 2026-12-18, at the end of the chat session that produced this reposi
 | Calling it from a small C program (with `Ini_Conf_*` stubs, `iopl(3)`, `-rdynamic`) returns 1 on press and 0 on release | **Verified on the TS-464** |
 | A binary built in `debian:stable-slim` runs on the Unraid host (glibc compatible) | Verified |
 
-## What has been written but never run
+## Hardware test results (TS-464, kernel 6.12.90-Unraid, 2026-12-18 to 2026-12-21)
+
+Follows `TESTING.md`. Version under test: 2026.12.18, except where noted.
+
+| Step | Result |
+| --- | --- |
+| 0 Prerequisites | Pass |
+| 2 Install through the Docker fallback | Pass. Messages as expected |
+| 3 `--version` and `--probe` | Pass |
+| 4 Press, no drive mounted | Pass. Watcher spawned the handler, exit 0. The notification appeared; there was no syslog line for "nothing to copy" (added in 2026.12.21) |
+| 5 Press with a vfat stick | Pass. Copy complete (the one file not copied was under `System Volume Information`, excluded on purpose), incremental second press, ownership `nobody:users`, a second press during a copy logged as ignored |
+| 6 Destination safety checks | Pass. All three bad destinations rejected with red alert notifications, nothing created |
+| 7a Service disabled, 7c all build methods unavailable, 7d garbage cached binary | Pass |
+| 9 Settings page | Pass. Apply wrote the `.cfg` and restarted the watcher, twice |
+| 12 Remove and reinstall | Pass. Settings kept, binary rebuilt. Note: `plugin remove` deletes the cached source and binary, so a reinstall needs a published release (or the source put back by hand) |
+| 11 Soak | Running since 2026-12-18. Fan and temperature behaviour not recorded yet |
+
+Not yet done: 7b (missing library, skipped because the QNAP-EC helper also uses that file and the fans could be affected), 8 (needs a release), 10 (array stop/start and reboot; the NAS is in use), NTFS or exFAT stick, two sticks at once, script mode (new).
+
+Findings from this run, all fixed in 2026.12.21 unless stated: the built-in copy's parent folder was owned by `root`; "nothing to copy" was only a notification; the default destination `/mnt/user/backups` does not match a share called `Backups` (left as it is on purpose, set it in the settings); the `curl ... 404` line shows on every install until a release tag exists (accepted, goes away with releases).
+
+## What has been written but never run (as of the start of the first test run)
 
 | Item | Notes |
 | --- | --- |
@@ -39,8 +60,8 @@ State as of 2026-12-18, at the end of the chat session that produced this reposi
 
 ## Next steps, in order
 
-1. Create the GitHub repo from this folder. Replace `YOUR-GITHUB-USER` in `usb-copy-button.plg` (the `author` and `repo` entities). Run the static checks from `TESTING.md`.
-2. Work through `TESTING.md` on the TS-464. Fix what breaks. Do not skip steps 4 to 7: the handler and failure messages are what real users will meet.
+1. ~~Create the GitHub repo and replace the placeholder.~~ Done (`haris2887/usb-copy-button`).
+2. Work through `TESTING.md` on the TS-464. Mostly done, see the results above. Still open: step 10 (reboot and array stop/start), the new script-mode tests (step 13), and other filesystems.
 3. Run the soak test (step 11) while using the NAS normally.
 4. Publish the first release (procedure below), paste the hash, and retest the download path on a machine without Docker and gcc.
 5. Decide the unmounted-drive question (risk 4) and implement it or document it.

@@ -61,6 +61,17 @@ Start requires: `qnap_ec` loaded, library present, binary runs, and `--probe` su
 
 Fast enough to catch a short tap (a 250 ms poll caught every press in the proof of concept), slow enough to keep the extra load on the controller small. Not tuned further.
 
+### 14. Running the user's own script is the main function
+
+The maintainer's real use case is a restic backup of a USB hard disk to the NAS, with the result shown in the Unraid notification area. The plugin therefore does not need to implement backup logic itself: the button starts a user-provided script and reports its exit code and last output lines. The built-in rsync copy stays as a second mode for people with no script.
+
+- Mode is an explicit setting (`MODE`), not "copy unless a script path is set", so what the button will do is always visible on the settings page. The default is `copy` so a fresh install does something useful without a script.
+- The script gets the USB mount points as arguments, so it does not need its own drive detection. Only USB-attached drives are passed (decision 7 still applies).
+- A script on `/boot` cannot be made executable (FAT), so a non-executable script is run with `bash`; an executable one runs as it is so its `#!` line is honoured.
+- By default the script is not started when no USB drive is mounted (`SCRIPT_NEEDS_USB`), because a backup that expects a drive would only fail. It can be turned off for scripts that do not need one.
+- The script runs as root, like the rest of the plugin. This is stated in the README.
+- Notification text is built from script output, so characters that could break the notification or inject markup are stripped.
+
 ## Alternatives not taken
 
 - **Unassigned Devices script on USB plug-in (no button at all).** Recommended early as a ten-minute fallback: copy on mount instead of on press. It works without any hardware access. Not what the maintainer wanted, but still a valid fallback and could become an optional mode.

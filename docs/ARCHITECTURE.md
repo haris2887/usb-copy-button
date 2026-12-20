@@ -14,7 +14,8 @@ rc.usbbtn   start | stop | restart | build [force] | status
 usbbtn (C daemon, root, iopl(3))  -- polls every 200 ms -->  libuLinux_hal.so : ec_sys_get_usb_button()
         |  on a 0 -> 1 edge, fork + exec (I/O privilege dropped in the child)
         v
-on-press.sh   rsync each mounted USB drive to <DEST_BASE>/<mount label>, then notify
+on-press.sh   MODE=script: run the user's script with the USB mount points as arguments, then notify with its exit code
+              MODE=copy:   rsync each mounted USB drive to <DEST_BASE>/<mount label>, then notify
 ```
 
 Dependencies the plugin does not ship: the QNAP-EC plugin (provides the `qnap_ec` kernel module and `/usr/lib/libuLinux_hal.so`) and the Unassigned Devices plugin (mounts USB drives under `/mnt/disks`).
@@ -25,7 +26,7 @@ On the flash drive (persistent), `/boot/config/plugins/usb-copy-button/`:
 
 | File | Purpose |
 | --- | --- |
-| `usb-copy-button.cfg` | User settings: `SERVICE` (`enable` or `disable`) and `DEST_BASE` (default `/mnt/user/backups/usb-copy`). Created at install if missing, kept on uninstall. |
+| `usb-copy-button.cfg` | User settings: `SERVICE` (`enable` or `disable`), `MODE` (`script` or `copy`, default `copy`), `SCRIPT_PATH`, `SCRIPT_NEEDS_USB` (`yes` or `no`, default `yes`) and `DEST_BASE` (default `/mnt/user/backups/usb-copy`, used by the built-in copy only). Created at install if missing, kept on uninstall. A key that is missing (for example in a `.cfg` from an older version) falls back to its default. |
 | `release.info` | Written by the plugin from its entities. Holds `VERSION`, `BIN_URL`, `BIN_SHA256`, `SRC_URL`. Read by `rc.usbbtn`. |
 | `src/usbbtn.c` | Watcher source, downloaded from `SRC_URL` (or placed by hand for local testing). Used only by the compile fallbacks. |
 | `usbbtn` | The cached watcher binary. |
@@ -82,18 +83,32 @@ Each check prints and logs a specific message and aborts the start if it fails:
 
 ## The handler (`on-press.sh`)
 
+- Takes the single-run `flock` on `/var/run/usb-copy.lock` first, then reads `MODE` from the `.cfg` and runs `run_script` or `run_copy`. An unknown mode raises an alert and does nothing.
+- `find_usb_mounts` is shared by both modes: it iterates `/mnt/disks/*/`, which is where Unassigned Devices mounts drives, finds the backing device and its parent disk, and **keeps only disks whose sysfs path contains `/usb`**, so internal SATA and NVMe drives are never touched.
+
+### Script mode (`MODE="script"`)
+
+- `SCRIPT_PATH` must be an absolute path to an existing file, otherwise an alert notification is sent and nothing runs.
+- With `SCRIPT_NEEDS_USB="yes"` and no USB drive mounted, the script is not started and a warning notification is sent.
+- The script gets the mount points as arguments and as `USB_MOUNTS` (newline separated). It runs directly if it is executable, otherwise through `bash`. It runs with the handler's lock descriptor closed and with no stdin.
+- Output (stdout and stderr) goes to `/var/log/usb-copy-script.log`; the previous log is kept as `.log.1`.
+- Notifications: "USB script started" (normal), then "USB script finished" (normal, exit code 0) or "USB script failed" (alert, any other code). The text has the exit code, the run time and the last five output lines, with `< > & " \` and backtick characters removed, cut to 400 characters. The handler exits with the script's exit code, which the watcher logs.
+- Syslog (tag `usb-copy`): what was run, and the exit code and duration.
+
+### Built-in copy mode (`MODE="copy"`)
+
 - Reads `DEST_BASE` from the `.cfg`.
 - **Destination safety:** must start with `/mnt/`, must not contain `..`, and its first three path components (for example `/mnt/user/backups`) must already exist. This prevents a typo from creating a new share.
-- Single run guarded with `flock` on `/var/run/usb-copy.lock`.
-- Iterates `/mnt/disks/*/`, which is where Unassigned Devices mounts drives. For each mount point it finds the backing device and its parent disk and **copies only if the disk's sysfs path contains `/usb`**, so internal SATA and NVMe drives are never touched.
+- Copies every drive that `find_usb_mounts` returns.
+- Creates `DEST_BASE` itself if it is missing and gives it to `nobody:users`, so the folder is not left owned by root.
 - Destination per drive: `<DEST_BASE>/<mount directory name>`.
 - `rsync -rt --modify-window=2 --no-perms --no-owner --no-group` with excludes for `System Volume Information`, `$RECYCLE.BIN` and `.Trash-*`. No `--delete`: the NAS copy only grows. The source is only read.
-- Afterwards sets ownership `nobody:users` and permissions `u=rwX,g=rwX,o=rX`, runs `sync`, and sends an Unraid notification (normal, warning for "nothing to copy", alert for failures).
+- Afterwards sets ownership `nobody:users` and permissions `u=rwX,g=rwX,o=rX`, runs `sync`, and sends an Unraid notification (normal, warning for "nothing to copy", alert for failures). "Nothing to copy" is also written to the system log.
 - Logs through `logger` with the tag `usb-copy`.
 
 ## Settings page
 
-`USBCopyButton.page` (menu section Utilities, so it appears under Settings, Utilities). It shows: watcher running or stopped, how the binary was obtained, whether the `qnap_ec` module is loaded, whether the library is present, a service enable/disable select, the destination folder field, and the last 15 syslog lines for tags `usbbtn` and `usb-copy`. Apply posts to `/update.php`, which writes the `.cfg` and runs `apply.sh`. This markup has not been exercised in a real Unraid UI.
+`USBCopyButton.page` (menu section Utilities, so it appears under Settings, Utilities). It shows: watcher running or stopped, how the binary was obtained, whether the `qnap_ec` module is loaded, whether the library is present, a service enable/disable select, the mode select (run my own script, or built-in copy), the script path with a "file found" check, the "only run when a USB drive is mounted" select, the destination folder field (built-in copy only), and the last 15 syslog lines for tags `usbbtn` and `usb-copy`. Apply posts to `/update.php`, which writes the `.cfg` and runs `apply.sh`. Verified on the TS-464 for the service and destination fields; the mode and script fields are new and untested in the UI.
 
 ## Uninstall
 

@@ -15,7 +15,7 @@ ls /mnt/disks/
 
 Expected: a kernel version, `qnap_ec` listed, both files present. The QNAP-EC plugin and the Unassigned Devices plugin must be installed. For the handler tests, a small USB stick must be plugged into the front port and mounted by Unassigned Devices (check the Main tab).
 
-Create a destination share for tests, for example a share called `backups`, so that `/mnt/user/backups` exists.
+Create a destination share for tests, for example a share called `backups`, so that `/mnt/user/backups` exists. Share names are case sensitive: if your share is called `Backups`, set the destination to `/mnt/user/Backups/usb-copy` (it was on the first test unit).
 
 ## 1. Local sources for installs before the first GitHub release
 
@@ -34,7 +34,7 @@ Copy the plugin file to `/boot/config/plugins/usb-copy-button.plg` (use `scp`).
 plugin install /boot/config/plugins/usb-copy-button.plg
 ```
 
-Expected messages in order:
+Expected messages in order. The raw line `curl: (22) ... 404` after "No local C compiler" is also expected until a release tag exists: the source download fails and the copy on the flash drive is used.
 
 - "No checksum is configured for a prebuilt binary, skipping the download"
 - "No local C compiler found, skipping the native build"
@@ -76,7 +76,9 @@ Press the button once, then:
 grep -E 'usbbtn|usb-copy' /var/log/syslog | tail -n 10
 ```
 
-Expected: "button pressed, started handler", then "USB copy: nothing to copy" (warning notification in the Unraid UI) when no drive is mounted, then "handler finished, exit status 0".
+Expected: "button pressed, started handler", then "Button pressed, looking for mounted USB drives", then (from version 2026.12.21) "Nothing to copy" in the log, and a warning notification "USB copy: nothing to copy" in the Unraid UI, then "handler finished, exit status 0". Older versions wrote only the notification, not a log line.
+
+This step and the rest of the built-in copy tests (5 to 6) need `MODE="copy"`, which is the default.
 
 ## 5. Button press with a USB drive
 
@@ -139,6 +141,39 @@ pgrep -x usbbtn
 ```
 
 Expected: the watcher is gone, only `usb-copy-button.cfg` remains in that folder. Reinstalling should reuse the saved settings.
+
+## 13. Script mode (version 2026.12.21 and later)
+
+Needs a USB drive mounted by Unassigned Devices (except for test 13e). Create two small test scripts on the array (not on the flash drive for the first test, so you can also try an executable one):
+
+```bash
+mkdir -p /mnt/user/appdata/usbbtn-test
+cat > /mnt/user/appdata/usbbtn-test/ok.sh << 'EOF'
+#!/bin/bash
+echo "drives: $*"
+echo "USB_MOUNTS:"
+echo "$USB_MOUNTS"
+sleep 20
+echo "done"
+exit 0
+EOF
+cat > /mnt/user/appdata/usbbtn-test/fail.sh << 'EOF'
+#!/bin/bash
+echo "something went wrong"
+exit 3
+EOF
+chmod +x /mnt/user/appdata/usbbtn-test/ok.sh
+```
+
+In Settings, Utilities, USB Copy Button set "When the button is pressed" to "Run my own script", the script path to `/mnt/user/appdata/usbbtn-test/ok.sh`, and Apply. The "(file found)" text should appear next to the path.
+
+- **13a, success:** press the button. Expect a "USB script started" notification, and after about 20 seconds "USB script finished" with "Exit code 0" and the output lines. `cat /var/log/usb-copy-script.log` shows the drive list and the output. Syslog shows "Script finished, exit code 0".
+- **13b, overlap:** press again during the 20 seconds. Expect "button pressed, ignored because a copy is still running" in the syslog.
+- **13c, failure:** point the path to `fail.sh` (it is not executable, so this also tests the `bash` path), Apply, press. Expect a red alert "USB script failed" with "Exit code 3" and "something went wrong". The syslog line from the watcher says "handler finished, exit status 3".
+- **13d, bad path:** set a path that does not exist, press. Expect a red alert "file not found". Clear the path and press: expect "no script set".
+- **13e, no drive:** unmount the drive in Unassigned Devices and press. With "Only run the script when a USB drive is mounted" set to Yes, expect the warning "no USB drive found" and no script run. Set it to No and press: the script runs with no arguments.
+- **13f, your real script:** with the restic script, plug in the USB hard disk, mount it, press, and check that a long run (minutes to hours) ends with the right notification.
+- **13g, switch back:** set the mode back to the built-in copy, Apply, and check that the copy still works.
 
 ## Pre-release static checks (on a workstation)
 

@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "usb-copy-button">
 <!ENTITY author     "haris2887">
-<!ENTITY version    "2026.12.18">
+<!ENTITY version    "2026.12.21">
 <!ENTITY launch     "Settings/USBCopyButton">
 <!ENTITY repo       "haris2887/usb-copy-button">
 <!ENTITY pluginURL  "https://raw.githubusercontent.com/&repo;/main/usb-copy-button.plg">
@@ -17,6 +17,9 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" support="&support;" min="6.12.0">
 
 <CHANGES>
+###2026.12.21
+- New main mode: run your own script when the button is pressed. Set the script path in the settings. The script gets the USB mount points as arguments, and its exit code and last output lines appear as an Unraid notification.
+- Built-in copy: the destination folder is now owned by nobody:users, and the "nothing to copy" case is written to the system log.
 ###2026.12.18
 - Prebuilt binary download with checksum verification, falling back to a local compiler or Docker.
 - Hardware self-test before the service starts, and a check that the QNAP-EC driver is loaded.
@@ -279,12 +282,19 @@ esac
 <INLINE><![CDATA[
 #!/bin/bash
 # Called by usbbtn when the front USB copy button is pressed.
-# Copies every mounted USB drive (mounted by Unassigned Devices under
-# /mnt/disks) to the array. Direction: USB -> NAS. The USB drive is only read.
+#
+# MODE="script": run the user's own script (for example a restic backup).
+#                The script gets the mount point of every USB drive as its
+#                arguments, and its exit code and last output lines are shown
+#                as an Unraid notification.
+# MODE="copy":   built-in copy. rsync every mounted USB drive to the array.
+#                Direction USB -> NAS, the USB drive is only read, nothing is
+#                ever deleted on the NAS.
 
 NAME="usb-copy-button"
 CFG="/boot/config/plugins/$NAME/$NAME.cfg"
 LOCK_FILE="/var/run/usb-copy.lock"
+SCRIPT_LOG="/var/log/usb-copy-script.log"
 TAG="usb-copy"
 NOTIFY="/usr/local/emhttp/webGui/scripts/notify"
 
@@ -303,86 +313,215 @@ cfg_get() {
   if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
 }
 
-DEST_BASE=$(cfg_get DEST_BASE "/mnt/user/backups/usb-copy")
+# Prints the mount point of every USB-attached drive that Unassigned Devices
+# has mounted under /mnt/disks, one per line.
+find_usb_mounts() {
+  local mnt src_dev parent
+  for mnt in /mnt/disks/*/; do
+    mnt="${mnt%/}"
+    [ -d "$mnt" ] || continue
+    mountpoint -q "$mnt" || continue
 
-# Safety checks on the destination. It must be under /mnt, must not contain
-# "..", and its top-level folder (for example the share) must already exist,
-# so a typo can never create a new share by accident.
-case "$DEST_BASE" in
-  /mnt/*) ;;
-  *)
-    notify alert "USB copy: invalid destination" "Destination $DEST_BASE must be under /mnt."
-    log "Invalid destination $DEST_BASE"
-    exit 1
-    ;;
-esac
-case "$DEST_BASE" in
-  *..*)
-    notify alert "USB copy: invalid destination" "Destination must not contain '..'."
-    log "Invalid destination $DEST_BASE"
-    exit 1
-    ;;
-esac
-TOP=$(echo "$DEST_BASE" | cut -d/ -f1-4)
-if [ ! -d "$TOP" ]; then
-  notify alert "USB copy: destination missing" "$TOP does not exist. Create the share first or change the destination in the plugin settings."
-  log "Destination top-level folder $TOP does not exist"
-  exit 1
-fi
+    src_dev=$(findmnt -n -o SOURCE --target "$mnt")
+    [ -n "$src_dev" ] || continue
 
+    parent=$(lsblk -no PKNAME "$src_dev" 2>/dev/null | head -n 1)
+    [ -n "$parent" ] || parent=$(basename "$src_dev")
+
+    # Only USB-attached disks, never internal SATA or NVMe drives.
+    readlink -f "/sys/block/$parent" | grep -q '/usb' || continue
+
+    echo "$mnt"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Script mode
+# ---------------------------------------------------------------------------
+run_script() {
+  local script needs dur secs start rc out mount_list
+  local -a MOUNTS
+
+  script=$(cfg_get SCRIPT_PATH "")
+  needs=$(cfg_get SCRIPT_NEEDS_USB "yes")
+
+  case "$script" in
+    /*) ;;
+    *)
+      notify alert "USB script: no script set" "The button is set to run your own script, but no valid script path is set. Open Settings, Utilities, USB Copy Button and enter the full path to your script (it must start with /)."
+      log "Script mode, but SCRIPT_PATH is empty or not an absolute path: '$script'"
+      return 1
+      ;;
+  esac
+
+  if [ ! -f "$script" ]; then
+    notify alert "USB script: file not found" "$script does not exist. Check the script path in the plugin settings."
+    log "Script not found: $script"
+    return 1
+  fi
+
+  mapfile -t MOUNTS < <(find_usb_mounts)
+
+  if [ "$needs" = "yes" ] && [ "${#MOUNTS[@]}" -eq 0 ]; then
+    notify warning "USB script: no USB drive found" "No USB drive mounted under /mnt/disks was found, so your script was not started. Plug in the drive, mount it in Unassigned Devices, then press the button again."
+    log "No USB drive mounted, script not started"
+    return 0
+  fi
+
+  # Same list as one variable, one drive per line, for scripts that prefer it.
+  mount_list=$(printf '%s\n' "${MOUNTS[@]}")
+
+  [ -f "$SCRIPT_LOG" ] && mv -f "$SCRIPT_LOG" "$SCRIPT_LOG.1"
+  {
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') running $script"
+    echo "=== USB drives: ${MOUNTS[*]:-none}"
+  } > "$SCRIPT_LOG"
+
+  notify normal "USB script started" "Running $script for ${#MOUNTS[@]} USB drive(s)."
+  log "Running $script (USB drives: ${#MOUNTS[@]})"
+
+  start=$(date +%s)
+  # A script that is executable runs as it is (so its own #! line is used).
+  # Otherwise it is run with bash, which also covers scripts on /boot, where
+  # the FAT filesystem has no execute permission.
+  # The script must not keep our lock open (9>&-) and gets no keyboard input.
+  if [ -x "$script" ]; then
+    USB_MOUNTS="$mount_list" "$script" "${MOUNTS[@]}" </dev/null >> "$SCRIPT_LOG" 2>&1 9>&-
+  else
+    USB_MOUNTS="$mount_list" bash "$script" "${MOUNTS[@]}" </dev/null >> "$SCRIPT_LOG" 2>&1 9>&-
+  fi
+  rc=$?
+
+  secs=$(( $(date +%s) - start ))
+  if [ "$secs" -ge 3600 ]; then
+    dur=$(printf '%dh %dm %ds' $((secs / 3600)) $((secs % 3600 / 60)) $((secs % 60)))
+  elif [ "$secs" -ge 60 ]; then
+    dur=$(printf '%dm %ds' $((secs / 60)) $((secs % 60)))
+  else
+    dur="${secs}s"
+  fi
+
+  # Last output lines for the notification, with characters that could break
+  # the notification text or its HTML removed.
+  # (The first two lines of the log are our own header, so they are skipped.)
+  out=$(tail -n +3 "$SCRIPT_LOG" | tail -n 5 | tr -c '[:print:]\n' ' ' | tr '\n' ' ' | tr -d '<>&"`\\' | sed -e 's/  */ /g' -e 's/ $//' | cut -c1-400)
+
+  if [ "$rc" -eq 0 ]; then
+    log "Script finished, exit code 0, after $dur"
+    notify normal "USB script finished" "Exit code 0 after $dur. Last output: $out (full output: $SCRIPT_LOG)"
+  else
+    log "Script FAILED, exit code $rc, after $dur"
+    notify alert "USB script failed" "Exit code $rc after $dur. Last output: $out (full output: $SCRIPT_LOG)"
+  fi
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------------
+# Built-in copy mode
+# ---------------------------------------------------------------------------
+run_copy() {
+  local DEST_BASE TOP copied failed mnt name dest
+  local -a MOUNTS
+
+  DEST_BASE=$(cfg_get DEST_BASE "/mnt/user/backups/usb-copy")
+
+  # Safety checks on the destination. It must be under /mnt, must not contain
+  # "..", and its top-level folder (for example the share) must already exist,
+  # so a typo can never create a new share by accident.
+  case "$DEST_BASE" in
+    /mnt/*) ;;
+    *)
+      notify alert "USB copy: invalid destination" "Destination $DEST_BASE must be under /mnt."
+      log "Invalid destination $DEST_BASE"
+      return 1
+      ;;
+  esac
+  case "$DEST_BASE" in
+    *..*)
+      notify alert "USB copy: invalid destination" "Destination must not contain '..'."
+      log "Invalid destination $DEST_BASE"
+      return 1
+      ;;
+  esac
+  TOP=$(echo "$DEST_BASE" | cut -d/ -f1-4)
+  if [ ! -d "$TOP" ]; then
+    notify alert "USB copy: destination missing" "$TOP does not exist. Create the share first or change the destination in the plugin settings."
+    log "Destination top-level folder $TOP does not exist"
+    return 1
+  fi
+
+  log "Button pressed, looking for mounted USB drives"
+  copied=0
+  failed=0
+
+  mapfile -t MOUNTS < <(find_usb_mounts)
+
+  for mnt in "${MOUNTS[@]}"; do
+    name=$(basename "$mnt")
+    dest="$DEST_BASE/$name"
+
+    # Create the destination folder owned like the rest of the share, so it
+    # is not left owned by root.
+    if [ ! -d "$DEST_BASE" ]; then
+      mkdir -p "$DEST_BASE" && chown nobody:users "$DEST_BASE"
+    fi
+    mkdir -p "$dest" || { failed=$((failed + 1)); continue; }
+
+    log "Copying $mnt to $dest"
+    if rsync -rt --modify-window=2 --no-perms --no-owner --no-group \
+         --exclude='System Volume Information' --exclude='$RECYCLE.BIN' --exclude='.Trash-*' \
+         "$mnt/" "$dest/"; then
+      chown -R nobody:users "$dest"
+      chmod -R u=rwX,g=rwX,o=rX "$dest"
+      copied=$((copied + 1))
+      log "Finished $mnt"
+    else
+      failed=$((failed + 1))
+      log "rsync reported errors for $mnt"
+    fi
+  done
+
+  sync
+
+  if [ "$copied" -eq 0 ] && [ "$failed" -eq 0 ]; then
+    log "Nothing to copy: no USB drive mounted under /mnt/disks was found"
+    notify warning "USB copy: nothing to copy" "No USB drive mounted under /mnt/disks was found."
+  elif [ "$failed" -gt 0 ]; then
+    log "Finished with errors: copied $copied, failed $failed"
+    notify alert "USB copy finished with errors" "Copied: $copied drive(s). Failed: $failed. See the system log (tag usb-copy)."
+  else
+    log "Finished: copied $copied drive(s)"
+    notify normal "USB copy finished" "Copied $copied drive(s) to $DEST_BASE."
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
-  log "Another copy is already running, exiting"
+  log "Another run is already in progress, exiting"
   exit 0
 fi
 
-log "Button pressed, looking for mounted USB drives"
-copied=0
-failed=0
-
-for mnt in /mnt/disks/*/; do
-  mnt="${mnt%/}"
-  [ -d "$mnt" ] || continue
-  mountpoint -q "$mnt" || continue
-
-  src_dev=$(findmnt -n -o SOURCE --target "$mnt")
-  [ -n "$src_dev" ] || continue
-
-  parent=$(lsblk -no PKNAME "$src_dev" 2>/dev/null | head -n 1)
-  [ -n "$parent" ] || parent=$(basename "$src_dev")
-
-  # Only copy from USB-attached disks, never internal SATA or NVMe drives.
-  if ! readlink -f "/sys/block/$parent" | grep -q '/usb'; then
-    continue
-  fi
-
-  name=$(basename "$mnt")
-  dest="$DEST_BASE/$name"
-  mkdir -p "$dest" || { failed=$((failed + 1)); continue; }
-
-  log "Copying $mnt to $dest"
-  if rsync -rt --modify-window=2 --no-perms --no-owner --no-group \
-       --exclude='System Volume Information' --exclude='$RECYCLE.BIN' --exclude='.Trash-*' \
-       "$mnt/" "$dest/"; then
-    chown -R nobody:users "$dest"
-    chmod -R u=rwX,g=rwX,o=rX "$dest"
-    copied=$((copied + 1))
-    log "Finished $mnt"
-  else
-    failed=$((failed + 1))
-    log "rsync reported errors for $mnt"
-  fi
-done
-
-sync
-
-if [ "$copied" -eq 0 ] && [ "$failed" -eq 0 ]; then
-  notify warning "USB copy: nothing to copy" "No USB drive mounted under /mnt/disks was found."
-elif [ "$failed" -gt 0 ]; then
-  notify alert "USB copy finished with errors" "Copied: $copied drive(s). Failed: $failed. See the system log (tag usb-copy)."
-else
-  notify normal "USB copy finished" "Copied $copied drive(s) to $DEST_BASE."
-fi
+MODE=$(cfg_get MODE "copy")
+case "$MODE" in
+  script)
+    log "Button pressed, mode: run own script"
+    run_script
+    exit $?
+    ;;
+  copy)
+    run_copy
+    exit $?
+    ;;
+  *)
+    notify alert "USB Copy: unknown mode" "MODE is set to '$MODE' in the settings. Open Settings, Utilities, USB Copy Button and choose a mode."
+    log "Unknown MODE '$MODE'"
+    exit 1
+    ;;
+esac
 ]]></INLINE>
 </FILE>
 
@@ -416,6 +555,10 @@ $cfgfile = "$boot/$name.cfg";
 $cfg = is_file($cfgfile) ? parse_ini_file($cfgfile) : [];
 $service = $cfg['SERVICE'] ?? 'enable';
 $dest = $cfg['DEST_BASE'] ?? '/mnt/user/backups/usb-copy';
+$mode = $cfg['MODE'] ?? 'copy';
+$script = $cfg['SCRIPT_PATH'] ?? '';
+$needsusb = $cfg['SCRIPT_NEEDS_USB'] ?? 'yes';
+$scriptok = ($script !== '' && is_file($script));
 $running = trim((string)shell_exec("pgrep -x usbbtn 2>/dev/null")) !== '';
 $built = is_file("$boot/usbbtn");
 $how = is_file("$boot/usbbtn.how") ? trim(file_get_contents("$boot/usbbtn.how")) : '';
@@ -445,7 +588,22 @@ _(Service)_:
   <?=mk_option($service, "disable", _("Disabled"))?>
   </select>
 
-_(Destination folder)_:
+_(When the button is pressed)_:
+: <select name="MODE" size="1">
+  <?=mk_option($mode, "script", _("Run my own script"))?>
+  <?=mk_option($mode, "copy", _("Copy USB drives to the NAS (built-in)"))?>
+  </select>
+
+_(Script path)_:
+: <input type="text" name="SCRIPT_PATH" maxlength="300" value="<?=htmlspecialchars($script)?>" style="width:30em" placeholder="/mnt/user/appdata/scripts/backup.sh"> <?=$script === '' ? '' : ($scriptok ? '(file found)' : '(file NOT found)')?>
+
+_(Only run the script when a USB drive is mounted)_:
+: <select name="SCRIPT_NEEDS_USB" size="1">
+  <?=mk_option($needsusb, "yes", _("Yes"))?>
+  <?=mk_option($needsusb, "no", _("No"))?>
+  </select>
+
+_(Destination folder, built-in copy only)_:
 : <input type="text" name="DEST_BASE" maxlength="200" value="<?=htmlspecialchars($dest)?>" style="width:30em">
 
 &nbsp;
@@ -471,6 +629,9 @@ chmod 755 "$PLUG"/scripts/* "$PLUG"/event/*
 if [ ! -f "$BOOT/$NAME.cfg" ]; then
   cat > "$BOOT/$NAME.cfg" << 'CFG'
 SERVICE="enable"
+MODE="copy"
+SCRIPT_PATH=""
+SCRIPT_NEEDS_USB="yes"
 DEST_BASE="/mnt/user/backups/usb-copy"
 CFG
   echo "Created default settings"
