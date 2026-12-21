@@ -14,7 +14,8 @@ Origin: the project was developed in a long chat session (reverse engineering, t
 
 - **Verified on real hardware (QNAP TS-464):** reading the button through QNAP's own library function `ec_sys_get_usb_button`. Output went 0 to 1 on press and back to 0 on release, including quick taps, polled every 250 ms.
 - **Also verified on the TS-464 (2026-12-18 to 2026-12-21 test run):** the full watcher loop and handler spawn, `--version` and `--probe`, the Docker build fallback, the built-in copy (vfat stick, incremental, overlap guard, ownership), the destination safety checks, `rc.usbbtn` failure handling, the settings page Apply, remove and reinstall. Results are in `docs/STATUS-AND-NEXT-STEPS.md`.
-- **Written but not run on hardware:** script mode (`MODE="script"`, the new main function; its handler logic was tested only with stubs on a Mac), the new settings fields, array stop/start and reboot behaviour, the prebuilt-download path, the GitHub Actions workflow, NTFS and exFAT sticks, two sticks at once. Treat these as untested until `docs/TESTING.md` (steps 8, 10, 13) has been walked through.
+- **Verified on the TS-464 (2026-12-21):** script mode (`MODE="script"`, the main function) steps 13a to 13e and 13g: success, overlap, failure exit code, bad path, no drive (Yes and No), switching back to the built-in copy, and the new settings fields. Not yet run: 13f with the real restic script.
+- **Written but not run on hardware:** array stop/start and reboot behaviour, the prebuilt-download path, the GitHub Actions workflow, NTFS and exFAT sticks, two sticks at once. Treat these as untested until `docs/TESTING.md` (steps 8, 10, 13f) has been walked through.
 - Details and the ordered to-do list: `docs/STATUS-AND-NEXT-STEPS.md`.
 
 ## Repository layout

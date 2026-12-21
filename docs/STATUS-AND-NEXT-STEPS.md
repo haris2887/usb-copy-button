@@ -28,11 +28,14 @@ Follows `TESTING.md`. Version under test: 2026.12.18, except where noted.
 | 7a Service disabled, 7c all build methods unavailable, 7d garbage cached binary | Pass |
 | 9 Settings page | Pass. Apply wrote the `.cfg` and restarted the watcher, twice |
 | 12 Remove and reinstall | Pass. Settings kept, binary rebuilt. Note: `plugin remove` deletes the cached source and binary, so a reinstall needs a published release (or the source put back by hand) |
+| 13a to 13e, 13g Script mode (2026.12.21, 2026-12-21) | Pass. Success run with the drive as argument and in `USB_MOUNTS`, "started" and "finished" notifications with exit code, duration and last output; second press during a run ignored; failing script (not executable, run through `bash`) gave a red alert with exit code 3; bad path and empty path gave red alerts; no drive gave the amber warning (Yes) or ran with no arguments (No); switching back to the built-in copy worked. The settings page with the new fields rendered and saved correctly. 13f (the real restic script) not done |
 | 11 Soak | Running since 2026-12-18. Fan and temperature behaviour not recorded yet |
 
-Not yet done: 7b (missing library, skipped because the QNAP-EC helper also uses that file and the fans could be affected), 8 (needs a release), 10 (array stop/start and reboot; the NAS is in use), NTFS or exFAT stick, two sticks at once, script mode (new).
+Not yet done: 7b (missing library, skipped because the QNAP-EC helper also uses that file and the fans could be affected), 8 (needs a release), 10 (array stop/start and reboot; the NAS is in use), NTFS or exFAT stick, two sticks at once, 13f (the real restic script).
 
 Findings from this run, all fixed in 2026.12.21 unless stated: the built-in copy's parent folder was owned by `root`; "nothing to copy" was only a notification; the default destination `/mnt/user/backups` does not match a share called `Backups` (left as it is on purpose, set it in the settings); the `curl ... 404` line shows on every install until a release tag exists (accepted, goes away with releases).
+
+Findings from the script-mode run: (1) installing 2026.12.21 before the tag `v2026.12.21` existed failed, because `SRC_URL` points at the tag and `plugin remove` had deleted the cached source; the fix is to publish the tag first (workaround used: download `src/usbbtn.c` from `main` into the flash drive's `src` folder by hand, then `rc.usbbtn build force`). (2) A stick pulled while still mounted leaves a stale mount of the old device, and Unassigned Devices then shows REBOOT when the stick returns under a new name (`sdf` to `sdg`). The plugin ignores the dead mount correctly. Clear it with `umount -l <mountpoint>`; users should unmount in Unassigned Devices before pulling the drive. (3) The built-in copy's chown of the destination folder only applies when the plugin creates it; a folder left over from an older version stays `root`.
 
 ## What has been written but never run (as of the start of the first test run)
 
