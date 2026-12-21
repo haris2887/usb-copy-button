@@ -9,7 +9,7 @@
 <!ENTITY support    "https://forums.unraid.net/">
 <!ENTITY binurl     "https://github.com/&repo;/releases/download/v&version;/usbbtn-x86_64">
 <!ENTITY srcurl     "https://raw.githubusercontent.com/&repo;/v&version;/src/usbbtn.c">
-<!ENTITY binsha256  "none">
+<!ENTITY binsha256  "74c9bc5549e07d613865fc39cdd021f6b270f1e2b3c25329ee8809f1bc69f6bd">
 <!ENTITY plugdir    "/usr/local/emhttp/plugins/&name;">
 <!ENTITY bootdir    "/boot/config/plugins/&name;">
 ]>
