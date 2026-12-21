@@ -20,6 +20,7 @@
 ###2026.12.21
 - New main mode: run your own script when the button is pressed. Set the script path in the settings. The script gets the USB mount points as arguments, and its exit code and last output lines appear as an Unraid notification.
 - Built-in copy: the destination folder is now owned by nobody:users, and the "nothing to copy" case is written to the system log.
+- Clearer wording: the settings page and the log now say that the watcher is a native program that runs directly on Unraid. Docker is only ever used, if no prebuilt download or local compiler is available, for a one-time compile in a temporary container.
 ###2026.12.18
 - Prebuilt binary download with checksum verification, falling back to a local compiler or Docker.
 - Hardware self-test before the service starts, and a check that the QNAP-EC driver is loaded.
@@ -78,6 +79,18 @@ binary_works() {
   [ -x "$1" ] && timeout 5 "$1" --version >/dev/null 2>&1
 }
 
+# Plain-language description of how the watcher program was obtained.
+# The stored values (prebuilt download, built locally, built in Docker) stay the same
+# so that older installs keep working; only the wording shown to the user changes.
+how_text() {
+  case "$1" in
+    "prebuilt download") echo "native program, downloaded from the release and checksum-verified" ;;
+    "built locally")     echo "native program, compiled on this server" ;;
+    "built in Docker")   echo "native program, compiled once on this server (a temporary build container was used for the compile only and has been removed)" ;;
+    *)                   echo "native program" ;;
+  esac
+}
+
 # $1 = candidate file (in $WORK), $2 = how it was obtained
 accept_binary() {
   chmod 755 "$1"
@@ -85,7 +98,7 @@ accept_binary() {
     cp -f "$1" "$CACHED"
     echo "$VERSION" > "$STAMP"
     echo "$2" > "$HOW"
-    say "Watcher ready ($2)"
+    say "Watcher ready: $(how_text "$2"). It runs directly on Unraid, not in Docker."
     return 0
   fi
   say "The $2 binary does not run on this system"
@@ -159,7 +172,7 @@ apt-get update -qq
 apt-get install -y -qq gcc libc6-dev >/dev/null
 gcc -O2 -Wall -rdynamic -DUSBBTN_VERSION='"$VERSION"' -o /work/usbbtn.docker /work/usbbtn.c -ldl
 EOS
-  say "Building in a temporary Debian container (needs internet access)"
+  say "Compiling the watcher once in a temporary build container (needs internet access). The plugin itself does not run in Docker; the container is removed when the compile is done."
   if ! timeout 900 docker run --rm -v "$WORK":/work debian:bookworm-slim bash /work/docker-build.sh; then
     say "Container build failed"
     return 1
@@ -173,7 +186,7 @@ do_build() {
   rm -f "$WORK/usbbtn.dl" "$WORK/usbbtn.native" "$WORK/usbbtn.docker"
 
   if [ "$1" != "force" ] && [ -f "$CACHED" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$VERSION" ]; then
-    echo "Watcher binary is already current ($(cat "$HOW" 2>/dev/null))"
+    echo "Watcher binary is already current: $(how_text "$(cat "$HOW" 2>/dev/null)")"
     return 0
   fi
 
@@ -573,8 +586,20 @@ $log = (string)shell_exec("grep -E 'usbbtn|usb-copy' /var/log/syslog 2>/dev/null
 _(Watcher status)_:
 : <?=$running ? "Running" : "Stopped"?>
 
-_(Watcher binary)_:
-: <?=$built ? "Ready (" . htmlspecialchars($how) . ")" : "Missing (run rc.usbbtn build force from a terminal, see the activity log below)"?>
+_(Watcher program)_:
+: <?php
+$howtext = [
+  'prebuilt download' => 'Ready. A native program, downloaded from the release and checksum-verified.',
+  'built locally'     => 'Ready. A native program, compiled on this server.',
+  'built in Docker'   => 'Ready. A native program, compiled once on this server. A temporary build container was used for the compile only and was removed afterwards.',
+];
+if ($built) {
+  echo htmlspecialchars($howtext[$how] ?? 'Ready. A native program.');
+  echo '<br><small>It runs directly on Unraid as a normal background process. It does not use Docker or a container.</small>';
+} else {
+  echo 'Missing. Run rc.usbbtn build force from a terminal (see the activity log below).';
+}
+?>
 
 _(QNAP-EC driver loaded)_:
 : <?=$hasmod ? "Yes" : "No (install the QNAP-EC plugin)"?>

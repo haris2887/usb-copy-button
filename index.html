@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USB Copy Button for Unraid on QNAP: press the front button, run your backup</title>
+<meta name="description" content="An Unraid plugin that makes the front-panel USB copy button of QNAP NAS units work. Press it to run your own script (for example a restic backup) and get the exit code as an Unraid notification.">
+<meta name="theme-color" content="#0d0f0e">
+<link rel="canonical" href="https://haris2887.github.io/usb-copy-button/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="USB Copy Button for Unraid on QNAP">
+<meta property="og:description" content="Press the front USB button on your QNAP NAS. Unraid runs your backup script and tells you how it went.">
+<meta property="og:url" content="https://haris2887.github.io/usb-copy-button/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0f0e'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23ffb020' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23ffb020'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "USB Copy Button for Unraid",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Unraid 6.12 or newer",
+  "description": "Makes the front-panel USB copy button of QNAP NAS units run your own script on Unraid.",
+  "url": "https://haris2887.github.io/usb-copy-button/",
+  "codeRepository": "https://github.com/haris2887/usb-copy-button",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<style>
+/* ---------- Design tokens ---------- */
+:root {
+  --bg: #0d0f0e;
+  --surface: #151917;
+  --surface-2: #1b201d;
+  --line: #2a302c;
+  --text: #e8ece9;
+  --muted: #9ba49f;
+  --accent: #ffb020;
+  --accent-ink: #1a1200;
+  --accent-text: #ffb020;
+  --ok: #5fd38a;
+  --warn: #f2c14e;
+  --bad: #ff7a6b;
+  --code-bg: #090b0a;
+  --code-text: #d9e1dc;
+  --code-line: #252b27;
+  --panel: #171c19;
+  --panel-line: #333b36;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -24px rgba(0,0,0,.8);
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 72px; --s9: 112px;
+  --radius: 10px;
+  --ease: cubic-bezier(.2,.7,.2,1);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f2ea;
+    --surface: #fffdf8;
+    --surface-2: #efebe0;
+    --line: #d8d1c0;
+    --text: #1b1f1c;
+    --muted: #566059;
+    --accent: #f0a30f;
+    --accent-ink: #1a1200;
+    --accent-text: #8a4f00;
+    --ok: #17703c;
+    --warn: #8a5a00;
+    --bad: #b3261e;
+    --panel: #e7e2d4;
+    --panel-line: #b9b19c;
+    --shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 18px 40px -28px rgba(60,50,20,.45);
+  }
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+img, svg { max-width: 100%; display: block; }
+a { color: var(--accent-text); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+p { margin: 0 0 var(--s4); }
+h1, h2, h3 { font-family: var(--font-mono); line-height: 1.15; margin: 0; letter-spacing: -0.02em; }
+code, kbd, pre { font-family: var(--font-mono); }
+:not(pre) > code {
+  font-size: .88em; background: var(--surface-2); border: 1px solid var(--line);
+  padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere;
+}
+.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -60px; background: var(--accent); color: var(--accent-ink); padding: 10px 14px; border-radius: 6px; z-index: 100; font-weight: 600; }
+.skip:focus { top: 12px; }
+.mono-label { font-family: var(--font-mono); font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Header ---------- */
+header.top {
+  position: sticky; top: 0; z-index: 50;
+  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: saturate(1.2) blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-family: var(--font-mono); font-weight: 700; font-size: .95rem; letter-spacing: -.01em; }
+.brand .dot { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--accent); position: relative; }
+.brand .dot::after { content: ""; position: absolute; inset: 2px; background: var(--accent); border-radius: 50%; }
+nav.main { display: flex; align-items: center; gap: var(--s5); }
+nav.main a.link { color: var(--muted); text-decoration: none; font-size: .92rem; padding: 10px 0; transition: color .15s var(--ease); }
+nav.main a.link:hover { color: var(--text); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px; border-radius: 8px;
+  font: 600 .95rem var(--font-sans); text-decoration: none; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); color: var(--text);
+  transition: background .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease);
+}
+.btn:hover { border-color: var(--muted); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.06); }
+@media (max-width: 760px) { nav.main a.link { display: none; } }
+
+/* ---------- Hero ---------- */
+.hero { padding: var(--s8) 0 var(--s8); border-bottom: 1px solid var(--line); }
+.hero-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: var(--s7); align-items: center; }
+.status-chip {
+  display: inline-flex; align-items: center; gap: 8px; margin-bottom: var(--s5);
+  font-family: var(--font-mono); font-size: .78rem; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; background: var(--surface);
+}
+.status-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
+h1 { font-size: clamp(2.2rem, 5.2vw, 3.7rem); font-weight: 700; margin-bottom: var(--s5); }
+h1 em { font-style: normal; color: var(--accent-text); }
+.lede { font-size: 1.15rem; color: var(--muted); max-width: 34em; margin-bottom: var(--s6); }
+.lede strong { color: var(--text); font-weight: 500; }
+.cta-row { display: flex; flex-wrap: wrap; gap: var(--s3); margin-bottom: var(--s5); }
+.fine { font-size: .9rem; color: var(--muted); margin: 0; }
+@media (max-width: 920px) { .hero-grid { grid-template-columns: 1fr; gap: var(--s6); } .hero { padding: var(--s7) 0; } }
+
+/* Front panel illustration */
+.device { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: var(--s4); box-shadow: var(--shadow); }
+.device svg { width: 100%; height: auto; }
+.panel-body { fill: var(--panel); stroke: var(--panel-line); stroke-width: 1.5; }
+.bay { fill: var(--surface-2); stroke: var(--panel-line); stroke-width: 1; }
+.bay-line { stroke: var(--panel-line); stroke-width: 2; stroke-linecap: round; }
+.port { fill: var(--bg); stroke: var(--panel-line); stroke-width: 1.5; }
+.port-inner { fill: var(--panel-line); }
+.svg-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; fill: var(--muted); }
+.led { fill: var(--panel-line); transition: fill .2s var(--ease), filter .2s var(--ease); }
+.led.on { fill: var(--accent); filter: drop-shadow(0 0 5px var(--accent)); }
+.press { cursor: pointer; outline: none; }
+.press .ring { fill: var(--surface-2); stroke: var(--panel-line); stroke-width: 2; transition: stroke .15s var(--ease); }
+.press .cap { fill: var(--panel); stroke: var(--muted); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; transition: transform .12s var(--ease); }
+.press:hover .ring { stroke: var(--accent); }
+.press:focus-visible .ring { stroke: var(--accent); stroke-width: 4; }
+.press.down .cap { transform: scale(.9); }
+.demo-hint { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin: var(--s3) var(--s1) 0; font-family: var(--font-mono); font-size: .76rem; color: var(--muted); }
+.demo-hint b { color: var(--accent-text); font-weight: 500; }
+.notes { display: grid; gap: var(--s2); margin-top: var(--s3); min-height: 168px; align-content: start; }
+
+/* Notification cards (modelled on the Unraid notification list) */
+.note { display: grid; grid-template-columns: 20px 1fr; gap: 4px 12px; background: var(--bg); border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; padding: 12px 14px; font-size: .88rem; line-height: 1.45; }
+.note .icon { margin-top: 2px; }
+.note .t { font-weight: 600; display: flex; justify-content: space-between; gap: 12px; }
+.note .t small { font: 400 .72rem var(--font-mono); color: var(--muted); white-space: nowrap; align-self: center; }
+.note .m { grid-column: 2; color: var(--muted); overflow-wrap: anywhere; }
+.note.ok { border-left-color: var(--ok); } .note.ok .icon { color: var(--ok); }
+.note.warn { border-left-color: var(--warn); } .note.warn .icon { color: var(--warn); }
+.note.bad { border-left-color: var(--bad); } .note.bad .icon { color: var(--bad); }
+@keyframes in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.note.enter { animation: in .28s var(--ease); }
+
+/* ---------- Sections ---------- */
+section.block { padding: var(--s8) 0; border-bottom: 1px solid var(--line); }
+.cols { display: grid; grid-template-columns: 220px 1fr; gap: var(--s7); }
+.cols > .label { position: sticky; top: 92px; align-self: start; }
+.cols > .label .mono-label { display: block; margin-bottom: var(--s2); }
+.cols > .label h2 { font-size: 1.5rem; }
+.content > :last-child { margin-bottom: 0; }
+.content h3 { font-size: 1.1rem; margin: var(--s6) 0 var(--s3); }
+.content h3:first-child { margin-top: 0; }
+@media (max-width: 920px) {
+  .cols { grid-template-columns: 1fr; gap: var(--s5); }
+  .cols > .label { position: static; }
+  section.block { padding: var(--s7) 0; }
+}
+
+/* Flow strip */
+.flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.flow > div { padding: var(--s5); border-right: 1px solid var(--line); }
+.flow > div:last-child { border-right: 0; }
+.flow .n { font-family: var(--font-mono); color: var(--accent-text); font-size: .85rem; margin-bottom: var(--s2); display: block; }
+.flow h3 { font-size: 1rem; margin: 0 0 var(--s2); }
+.flow p { margin: 0; color: var(--muted); font-size: .95rem; }
+@media (max-width: 760px) { .flow { grid-template-columns: 1fr; } .flow > div { border-right: 0; border-bottom: 1px solid var(--line); } .flow > div:last-child { border-bottom: 0; } }
+
+/* Prerequisite rows */
+.req { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.req li { display: grid; grid-template-columns: 28px 1fr; gap: var(--s3); padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); }
+.req li:last-child { border-bottom: 0; }
+.req .icon { color: var(--accent-text); margin-top: 4px; }
+.req b { display: block; font-weight: 600; }
+.req span { color: var(--muted); font-size: .95rem; }
+
+/* Steps rail */
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.steps > li { counter-increment: s; position: relative; padding: 0 0 var(--s6) 56px; }
+.steps > li::before {
+  content: counter(s); position: absolute; left: 0; top: 0; width: 36px; height: 36px;
+  display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+  font: 700 .95rem var(--font-mono); color: var(--accent-text);
+}
+.steps > li::after { content: ""; position: absolute; left: 17px; top: 44px; bottom: 8px; width: 1px; background: var(--line); }
+.steps > li:last-child { padding-bottom: 0; }
+.steps > li:last-child::after { display: none; }
+.steps h3 { font-size: 1.05rem; margin: 4px 0 var(--s2); }
+.steps p { color: var(--muted); }
+.steps p strong { color: var(--text); font-weight: 500; }
+
+/* Code blocks */
+.code { border: 1px solid var(--code-line); border-radius: var(--radius); background: var(--code-bg); margin: var(--s4) 0; overflow: hidden; }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--code-line); font: 500 .74rem var(--font-mono); color: #8b958f; letter-spacing: .04em; }
+.code pre { margin: 0; padding: var(--s4); overflow-x: auto; color: var(--code-text); font-size: .85rem; line-height: 1.65; tab-size: 2; }
+.code pre.wrap-url { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code .c { color: #7f8a84; }
+.code .k { color: #ffb020; }
+.code .g { color: #5fd38a; }
+.copy {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; cursor: pointer;
+  border: 1px solid var(--code-line); border-radius: 6px; background: transparent; color: #c5cec9;
+  font: 500 .76rem var(--font-mono); transition: background .15s var(--ease), color .15s var(--ease);
+}
+.copy:hover { background: #1a201d; color: #fff; }
+.copy[data-done="1"] { color: var(--ok); border-color: var(--ok); }
+@media (prefers-color-scheme: light) { .copy[data-done="1"] { color: #5fd38a; } }
+
+/* Definition tables */
+.dl { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin: var(--s4) 0; }
+.dl > div { display: grid; grid-template-columns: minmax(180px, 34%) 1fr; gap: var(--s4); padding: var(--s3) var(--s5); border-bottom: 1px solid var(--line); }
+.dl > div:last-child { border-bottom: 0; }
+.dl dt { font-weight: 600; font-size: .95rem; }
+.dl dd { margin: 0; color: var(--muted); font-size: .95rem; }
+@media (max-width: 640px) { .dl > div { grid-template-columns: 1fr; gap: 2px; padding: var(--s3) var(--s4); } }
+
+.cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--s3); margin: var(--s4) 0; }
+@media (max-width: 640px) { .cards { grid-template-columns: 1fr; } }
+
+.callout { border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0; padding: var(--s4) var(--s5); margin: var(--s5) 0; }
+.callout.caution { border-left-color: var(--bad); }
+.callout b { display: block; margin-bottom: 2px; }
+.callout p { color: var(--muted); font-size: .95rem; margin: 0; }
+
+/* Status table */
+.status { width: 100%; border-collapse: collapse; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: .93rem; }
+.status th, .status td { text-align: left; padding: 10px var(--s4); border-bottom: 1px solid var(--line); vertical-align: top; }
+.status th { font: 500 .74rem var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.status tr:last-child td { border-bottom: 0; }
+.tag { display: inline-flex; align-items: center; gap: 6px; font: 500 .76rem var(--font-mono); white-space: nowrap; }
+.tag.v { color: var(--ok); } .tag.u { color: var(--warn); }
+@media (max-width: 640px) {
+  .status thead { display: none; }
+  .status, .status tbody, .status tr, .status td { display: block; width: 100%; }
+  .status td { border-bottom: 0; padding: 2px var(--s4); }
+  .status tr { padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+  .status tr:last-child { border-bottom: 0; }
+}
+
+/* FAQ */
+details { border-bottom: 1px solid var(--line); }
+details:first-of-type { border-top: 1px solid var(--line); }
+summary { list-style: none; cursor: pointer; padding: var(--s4) 0; display: flex; justify-content: space-between; gap: var(--s4); font-weight: 600; min-height: 44px; align-items: center; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; font: 400 1.3rem var(--font-mono); color: var(--accent-text); transition: transform .2s var(--ease); }
+details[open] summary::after { transform: rotate(45deg); }
+details .ans { padding: 0 0 var(--s4); color: var(--muted); max-width: 46em; }
+details .ans p:last-child { margin-bottom: 0; }
+
+/* Footer */
+footer { padding: var(--s7) 0 var(--s8); color: var(--muted); font-size: .92rem; }
+footer .wrap { display: grid; grid-template-columns: 1fr auto; gap: var(--s5); align-items: start; }
+footer .links { display: flex; flex-wrap: wrap; gap: var(--s4); }
+footer p { margin: 0 0 var(--s2); max-width: 44em; }
+@media (max-width: 760px) { footer .wrap { grid-template-columns: 1fr; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.2 7.6 8 9 4.8-1.4 8-4.5 8-9V6l-8-3Z"/><path d="M12 8v5M12 16.5v.01"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z"/><path d="M12 10v4.5M12 17.5v.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8ZM12 17v4"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="USB Copy Button, back to the top"><span class="dot" aria-hidden="true"></span>usb-copy-button</a>
+    <nav class="main" aria-label="Page sections">
+      <a class="link" href="#prerequisites">Prerequisites</a>
+      <a class="link" href="#install">Install</a>
+      <a class="link" href="#use">Use</a>
+      <a class="link" href="#safety">Safety</a>
+      <a class="link" href="#faq">FAQ</a>
+      <a class="btn" href="https://github.com/haris2887/usb-copy-button" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ================= HERO ================= -->
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="status-chip"><i aria-hidden="true"></i>Pre-release &middot; tested on the QNAP TS-464</div>
+      <h1>Press the USB button.<br><em>Your backup runs.</em></h1>
+      <p class="lede">QNAP NAS units have a USB copy button on the front that does nothing once you replace QTS with Unraid. This plugin brings it back. Plug in a drive, press the button, and Unraid runs <strong>your own script</strong>, such as a restic backup, then reports the exit code as a normal notification.</p>
+      <div class="cta-row">
+        <a class="btn primary" href="#install">Install the plugin</a>
+        <a class="btn" href="#prerequisites">Check the prerequisites</a>
+      </div>
+      <p class="fine">Free, with the source on GitHub. A native Unraid plugin: no Docker container, no compiler needed on your server.</p>
+    </div>
+
+    <div>
+      <div class="device">
+        <svg viewBox="0 0 480 250" role="group" aria-label="Illustration of a NAS front panel with four drive bays, a USB port and a round copy button">
+          <title>NAS front panel (illustration)</title>
+          <rect class="panel-body" x="6" y="6" width="468" height="238" rx="14"/>
+          <g aria-hidden="true">
+            <rect class="bay" x="28" y="30" width="76" height="150" rx="6"/>
+            <rect class="bay" x="114" y="30" width="76" height="150" rx="6"/>
+            <rect class="bay" x="200" y="30" width="76" height="150" rx="6"/>
+            <rect class="bay" x="286" y="30" width="76" height="150" rx="6"/>
+            <path class="bay-line" d="M44 150h44M130 150h44M216 150h44M302 150h44"/>
+            <circle class="led" cx="44" cy="46" r="2.5"/><circle class="led" cx="130" cy="46" r="2.5"/>
+            <circle class="led" cx="216" cy="46" r="2.5"/><circle class="led" cx="302" cy="46" r="2.5"/>
+            <rect class="port" x="388" y="44" width="62" height="22" rx="3"/>
+            <rect class="port-inner" x="394" y="52" width="50" height="5" rx="1.5"/>
+            <text class="svg-label" x="419" y="86" text-anchor="middle">USB</text>
+            <circle id="led" class="led" cx="419" cy="104" r="4"/>
+          </g>
+          <g id="press" class="press" role="button" tabindex="0" aria-label="Press the copy button (demo, nothing is connected)">
+            <circle class="ring" cx="419" cy="150" r="26"/>
+            <circle class="cap" cx="419" cy="150" r="17"/>
+          </g>
+          <text class="svg-label" x="419" y="196" text-anchor="middle" aria-hidden="true">COPY</text>
+          <text class="svg-label" x="28" y="226" aria-hidden="true">NAS FRONT PANEL (ILLUSTRATION)</text>
+        </svg>
+        <div class="demo-hint"><span><b>Try it.</b> Press the round button.</span><span>demo only</span></div>
+        <div class="notes" id="notes" aria-live="polite" aria-label="Demo notifications"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= HOW IT WORKS ================= -->
+<section class="block" id="how">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">01</span><h2>How it works</h2></div>
+    <div class="content">
+      <div class="flow">
+        <div><span class="n">PLUG</span><h3>Connect a USB drive</h3><p>Put a drive in the front port. Unassigned Devices mounts it under <code>/mnt/disks</code>.</p></div>
+        <div><span class="n">PRESS</span><h3>Press the button</h3><p>A small watcher notices the press and starts your script, passing in the path of every mounted USB drive.</p></div>
+        <div><span class="n">READ</span><h3>Check the bell icon</h3><p>You get a notification when it starts and another when it ends. A non-zero exit code becomes a red alert.</p></div>
+      </div>
+      <p style="margin-top: var(--s5)">The button is not a normal Linux input device. QNAP routes it through an embedded controller, so the plugin polls it five times a second using QNAP's own library, supplied by the QNAP-EC plugin. If you would rather not write a script, there is also a built-in mode that copies each USB drive to a share on your array.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PREREQUISITES ================= -->
+<section class="block" id="prerequisites">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">02</span><h2>Prerequisites</h2></div>
+    <div class="content">
+      <p>Check these before you install. Everything except the NAS itself is a free plugin from Community Applications.</p>
+      <ul class="req">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg><div><b>A QNAP NAS with the IT8528 embedded controller</b><span>Verified on the TS-464 only. Other models with the same controller may work. The plugin runs a self-test before it starts and refuses to run if the test fails. Please report your model.</span></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-disk"/></svg><div><b>Unraid 6.12 or newer</b><span>Running on the NAS itself, with the array started.</span></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><div><b>The QNAP-EC plugin</b><span>Provides the kernel driver and QNAP's library, which this plugin uses but does not ship. Install it from Community Applications and confirm it detects your controller.</span></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-disk"/></svg><div><b>The Unassigned Devices plugin</b><span>Mounts USB drives when you plug them in. The plugin only looks at drives mounted under <code>/mnt/disks</code>.</span></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-net"/></svg><div><b>Internet access during install</b><span>The installer downloads a small prebuilt program from GitHub and checks its SHA-256. It is a one-time download.</span></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><div><b>A script of your own (script mode)</b><span>Any shell script, or anything with a <code>#!</code> line. It runs as root, so only use a script you trust. You can skip this and use the built-in copy instead.</span></div></li>
+      </ul>
+
+      <h3>Verify the two QNAP pieces from a terminal</h3>
+      <div class="code">
+        <div class="code-head"><span>Unraid terminal</span><button class="copy" type="button" data-copy="lsmod | grep qnap_ec; ls -l /usr/lib/libuLinux_hal.so; ls /mnt/disks"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+        <pre><code>lsmod | grep qnap_ec; ls -l /usr/lib/libuLinux_hal.so; ls /mnt/disks</code></pre>
+      </div>
+      <p>You should see a <code>qnap_ec</code> line, the library file, and (with a drive mounted) your drive's name. If the first two are missing, install or fix the QNAP-EC plugin first.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= INSTALL ================= -->
+<section class="block" id="install">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">03</span><h2>Install</h2></div>
+    <div class="content">
+      <ol class="steps">
+        <li>
+          <h3>Install the plugin from its URL</h3>
+          <p>In Unraid open <strong>Plugins</strong>, then <strong>Install Plugin</strong>, paste this address and click <strong>Install</strong>.</p>
+          <div class="code">
+            <div class="code-head"><span>Plugin URL</span><button class="copy" type="button" data-copy="https://raw.githubusercontent.com/haris2887/usb-copy-button/main/usb-copy-button.plg"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+            <pre class="wrap-url"><code>https://raw.githubusercontent.com/haris2887/usb-copy-button/main/usb-copy-button.plg</code></pre>
+          </div>
+        </li>
+        <li>
+          <h3>Watch the install output</h3>
+          <p>A good install ends like this. The program is downloaded, checked, self-tested against your controller and started.</p>
+          <div class="code">
+            <div class="code-head"><span>Expected output</span></div>
+<pre><code><span class="c">Downloading the prebuilt watcher</span>
+<span class="g">Watcher ready: native program, downloaded from the release and checksum-verified. It runs directly on Unraid, not in Docker.</span>
+<span class="g">Self-test passed: probe ok, button state 0</span>
+<span class="g">Watcher started</span>
+usb-copy-button installed. Settings are under Settings, USB Copy Button.</code></pre>
+          </div>
+          <p>If the download is not possible, the installer falls back to a local C compiler, then to a one-time compile in a temporary build container if Docker happens to be running. It tells you in plain words what to do if none of those works.</p>
+        </li>
+        <li>
+          <h3>Open the settings</h3>
+          <p>Go to <strong>Settings</strong>, <strong>Utilities</strong>, <strong>USB Copy Button</strong>. At the top, <strong>Watcher status</strong> should read <code>Running</code>, and the driver and library lines should both say <code>Yes</code>.</p>
+        </li>
+        <li>
+          <h3>Choose what the button does, then Apply</h3>
+          <p>Set <strong>When the button is pressed</strong> to <strong>Run my own script</strong>, enter the full path of your script and click <strong>Apply</strong>. The page shows <code>(file found)</code> when the path is valid. Details are in the next section.</p>
+        </li>
+        <li>
+          <h3>Do a test run</h3>
+          <p>Plug in a drive, wait for it to mount in Unassigned Devices, and press the button. Look for the <strong>USB script started</strong> notification. Start with a harmless script that only prints its arguments before you point it at a real backup.</p>
+        </li>
+      </ol>
+      <div class="callout"><b>Update or remove</b><p>Update by installing from the same URL again. To remove it, use Plugins, then the remove icon next to USB Copy Button. Your settings stay on the flash drive in <code>/boot/config/plugins/usb-copy-button/</code>, so a reinstall picks up where you left off.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= USE ================= -->
+<section class="block" id="use">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">04</span><h2>Use it</h2></div>
+    <div class="content">
+      <h3>Settings</h3>
+      <dl class="dl">
+        <div><dt>Service</dt><dd>Enable or disable the watcher. Disable it to stop reading the controller altogether.</dd></div>
+        <div><dt>When the button is pressed</dt><dd><code>Run my own script</code> (the main mode) or <code>Copy USB drives to the NAS (built-in)</code>.</dd></div>
+        <div><dt>Script path</dt><dd>Absolute path to your script, starting with <code>/</code>. The page tells you whether the file exists.</dd></div>
+        <div><dt>Only run the script when a USB drive is mounted</dt><dd>Yes (default): no drive means a warning and no run. No: the script runs with no arguments, for scripts that do not need a drive.</dd></div>
+        <div><dt>Destination folder, built-in copy only</dt><dd>Where the built-in copy puts files. Share names are case sensitive: <code>Backups</code> is not <code>backups</code>.</dd></div>
+      </dl>
+
+      <h3>What your script receives</h3>
+      <dl class="dl">
+        <div><dt>Arguments</dt><dd>The mount point of every USB drive found under <code>/mnt/disks</code> as <code>$1</code>, <code>$2</code> and so on.</dd></div>
+        <div><dt><code>USB_MOUNTS</code></dt><dd>The same list in an environment variable, one path per line.</dd></div>
+        <div><dt>How it is started</dt><dd>Run directly if executable (so its <code>#!</code> line is used), otherwise through <code>bash</code>. That also covers scripts stored on the flash drive, where nothing can be made executable.</dd></div>
+        <div><dt>Output</dt><dd>Saved to <code>/var/log/usb-copy-script.log</code>. The previous run is kept as <code>.log.1</code>. This lives in RAM and is cleared at reboot.</dd></div>
+        <div><dt>Exit code</dt><dd><code>0</code> is success. Anything else raises a red alert with the code and the last lines of output.</dd></div>
+        <div><dt>Double presses</dt><dd>A press while the script is still running is ignored and logged.</dd></div>
+      </dl>
+
+      <h3>Example: restic backup of every USB drive</h3>
+      <div class="code">
+        <div class="code-head"><span>/mnt/user/appdata/scripts/usb-backup.sh</span><button class="copy" type="button" data-copy-from="restic-example"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+<pre id="restic-example"><code>#!/bin/bash
+# $@ = mount points of the USB drives
+export RESTIC_REPOSITORY=/mnt/user/Backups/restic
+export RESTIC_PASSWORD_FILE=/boot/config/restic-password
+for drive in "$@"; do
+  restic backup "$drive" --tag usb || exit 1
+done</code></pre>
+      </div>
+      <p>The repository must already exist (<code>restic init</code>). Let the script exit non-zero when something fails: that is what turns the notification red.</p>
+
+      <h3>What you will see</h3>
+      <div class="cards">
+        <div class="note ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div class="t">USB script started</div><div class="m">Running /mnt/user/appdata/scripts/usb-backup.sh for 1 USB drive(s).</div></div>
+        <div class="note ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div class="t">USB script finished</div><div class="m">Exit code 0 after 20s. Last output: done (full output: /var/log/usb-copy-script.log)</div></div>
+        <div class="note bad"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><div class="t">USB script failed</div><div class="m">Exit code 3 after 0s. Last output: something went wrong (full output: /var/log/usb-copy-script.log)</div></div>
+        <div class="note warn"><svg class="icon" aria-hidden="true"><use href="#i-warn"/></svg><div class="t">USB script: no USB drive found</div><div class="m">No USB drive mounted under /mnt/disks was found, so your script was not started. Plug in the drive, mount it in Unassigned Devices, then press the button again.</div></div>
+      </div>
+
+      <h3>Built-in copy mode</h3>
+      <p>No script needed. Each mounted USB drive is copied to <code>&lt;destination&gt;/&lt;drive name&gt;</code>. It is incremental, so a second press only copies new or changed files. Nothing is ever deleted on the NAS and the USB drive is only read. The destination must start with <code>/mnt/</code>, contain no <code>..</code>, and its first three path parts must already exist, so a typo can never create a new share.</p>
+
+      <div class="callout caution"><b>Unmount before you pull the drive</b><p>Unassigned Devices works best when you click Unmount before unplugging. Pull a mounted stick and the old mount lingers, then Unassigned Devices may show a REBOOT button when the drive comes back under a new name. See troubleshooting below for the fix that does not need a reboot.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SAFETY ================= -->
+<section class="block" id="safety">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">05</span><h2>Safety and status</h2></div>
+    <div class="content">
+      <p>The same embedded controller that reads this button also runs the fan, so the plugin is deliberately small and read-only.</p>
+      <dl class="dl">
+        <div><dt>Read-only</dt><dd>It calls exactly one function in QNAP's library, which reads one status bit of the controller. It never calls setters and never writes to the controller.</dd></div>
+        <div><dt>Native, not a container</dt><dd>The watcher is a tiny program (about 22 KB) running directly on Unraid. It does not use Docker. If no prebuilt download or local compiler is available, Docker can be used once to compile it in a temporary container that is removed afterwards.</dd></div>
+        <div><dt>Gentle polling</dt><dd>Five reads per second, with I/O privilege dropped before your script is started.</dd></div>
+        <div><dt>Self-test</dt><dd>The service refuses to start if the controller read fails on your model, and says why.</dd></div>
+        <div><dt>No QNAP code shipped</dt><dd>QNAP's library is proprietary. It comes from the QNAP-EC plugin on your server and is never redistributed here.</dd></div>
+        <div><dt>Your script is trusted</dt><dd>It runs as root. Point the setting only at a script you control.</dd></div>
+      </dl>
+
+      <h3>What has been tested</h3>
+      <p>This is a pre-release. Here is the honest state on real hardware (QNAP TS-464).</p>
+      <table class="status">
+        <thead><tr><th scope="col">Area</th><th scope="col">State</th></tr></thead>
+        <tbody>
+          <tr><td>Button reading, watcher, install, remove, reinstall, prebuilt download with checksum</td><td><span class="tag v">Verified</span></td></tr>
+          <tr><td>Script mode: success, failure exit code, overlap guard, bad path, no drive, switching modes, notifications</td><td><span class="tag v">Verified</span></td></tr>
+          <tr><td>Built-in copy with a FAT stick: incremental, ownership, destination safety checks</td><td><span class="tag v">Verified</span></td></tr>
+          <tr><td>Long scripts (hours), array stop and start, reboot behaviour</td><td><span class="tag u">Not yet tested</span></td></tr>
+          <tr><td>NTFS and exFAT sticks, two drives at once, other QNAP models</td><td><span class="tag u">Not yet tested</span></td></tr>
+          <tr><td>Multi-day fan and temperature soak test</td><td><span class="tag u">Running</span></td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top: var(--s4)">If you see fan or temperature oddities after installing, set <strong>Service</strong> to Disabled and please report it on GitHub.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= TROUBLESHOOTING ================= -->
+<section class="block" id="troubleshooting">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">06</span><h2>Troubleshooting</h2></div>
+    <div class="content">
+      <p>The settings page shows the last lines of the log. From a terminal you can see everything the plugin and the watcher have said:</p>
+      <div class="code">
+        <div class="code-head"><span>Unraid terminal</span><button class="copy" type="button" data-copy="grep -E 'usbbtn|usb-copy' /var/log/syslog | tail -n 30"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+        <pre><code>grep -E 'usbbtn|usb-copy' /var/log/syslog | tail -n 30</code></pre>
+      </div>
+      <dl class="dl">
+        <div><dt>Watcher status: Stopped</dt><dd>Read the line the installer or the settings page shows. The usual causes are a missing QNAP-EC plugin, a missing library file, or a failed self-test.</dd></div>
+        <div><dt>Watcher program: Missing</dt><dd>Run <code>/usr/local/emhttp/plugins/usb-copy-button/scripts/rc.usbbtn build force</code> with internet access. The messages explain which option to fix.</dd></div>
+        <div><dt>Button does nothing</dt><dd>Confirm the status is Running, then press and check the log above for <code>button pressed</code>. No such line means the watcher did not see the press. Report your model.</dd></div>
+        <div><dt>No USB drive found</dt><dd>Mount the drive in Unassigned Devices first. The plugin only sees drives mounted under <code>/mnt/disks</code>.</dd></div>
+        <div><dt>Unassigned Devices shows REBOOT after a stick was pulled</dt><dd>The old mount is stale. Run <code>umount -l /mnt/disks/&lt;name&gt;</code> for that drive, refresh the Main page, and mount it again. Unmount before pulling to avoid it.</dd></div>
+        <div><dt>"file not found" or "no script set"</dt><dd>Enter the full path starting with <code>/</code> in the settings and click Apply. The page shows whether the file exists.</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ================= FAQ ================= -->
+<section class="block" id="faq">
+  <div class="wrap cols">
+    <div class="label"><span class="mono-label">07</span><h2>FAQ</h2></div>
+    <div class="content">
+      <details><summary>Is this a native plugin or a Docker container?</summary><div class="ans"><p>It is a native Unraid plugin. The watcher is a small program that runs directly on Unraid like any other background service. Docker is not needed to run it. In the rare case that no prebuilt download or compiler is available, Docker can compile the program once in a throwaway container that is removed afterwards.</p></div></details>
+      <details><summary>Which QNAP models work?</summary><div class="ans"><p>Only the TS-464 has been verified. Other units that use the IT8528 controller and are supported by the QNAP-EC plugin may work. The self-test tells you whether the read works on yours. Please report results on GitHub.</p></div></details>
+      <details><summary>Why does this need the QNAP-EC plugin?</summary><div class="ans"><p>The button is owned by an embedded controller, and Linux does not expose it as an input device. The QNAP-EC plugin loads the driver and installs QNAP's own library, which knows how to read the button. This plugin reuses that library and does not ship a copy.</p></div></details>
+      <details><summary>Can it harm my NAS or its fan?</summary><div class="ans"><p>It only reads one bit of the controller, five times a second, and never writes. It refuses to start if the self-test fails. This is still pre-release software on hardware where the same controller drives the fan, so a soak test is running and fan or temperature oddities should be reported. You can turn it off with the Service setting.</p></div></details>
+      <details><summary>Does it change or delete anything on my USB drive?</summary><div class="ans"><p>The built-in copy only reads the drive and never deletes anything on the NAS. In script mode, what happens to the drive is up to your script.</p></div></details>
+      <details><summary>Can my script do more than backups?</summary><div class="ans"><p>Yes. It can call anything available on Unraid: restic, rsync, rclone, a Docker command, a notification of your own. The plugin only starts it, passes the drive paths and reports the result.</p></div></details>
+      <details><summary>Does the front LED show progress?</summary><div class="ans"><p>Not yet. The plugin reads the button but does not drive the LED. Progress and results appear as Unraid notifications.</p></div></details>
+      <details><summary>What happens after a reboot or when the array stops?</summary><div class="ans"><p>The watcher starts again when the array starts. This path is written but not yet tested on hardware, so treat it as untested for now.</p></div></details>
+      <details><summary>Is it affiliated with QNAP or Unraid?</summary><div class="ans"><p>No. It is an independent community project.</p></div></details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <p><strong>USB Copy Button for Unraid</strong> is an independent project and is not affiliated with, endorsed by or supported by QNAP Systems, Inc. or Lime Technology, Inc. QNAP and Unraid are trademarks of their respective owners. QNAP's library is not distributed here.</p>
+      <p>Pre-release software, provided as is. Test it with data you can afford to lose before you rely on it.</p>
+    </div>
+    <div class="links">
+      <a href="https://github.com/haris2887/usb-copy-button">Source</a>
+      <a href="https://github.com/haris2887/usb-copy-button/releases/latest">Latest release</a>
+      <a href="https://github.com/haris2887/usb-copy-button/issues">Report an issue</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---- Copy buttons ---- */
+  function copyText(text, btn) {
+    var done = function () {
+      var label = btn.querySelector("span");
+      var old = label.textContent;
+      btn.setAttribute("data-done", "1");
+      label.textContent = "Copied";
+      setTimeout(function () { btn.removeAttribute("data-done"); label.textContent = old; }, 1600);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  }
+  document.querySelectorAll(".copy").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.getAttribute("data-copy");
+      if (text === null) {
+        var src = document.getElementById(btn.getAttribute("data-copy-from"));
+        text = src ? src.textContent.replace(/\n$/, "") : "";
+      }
+      copyText(text, btn);
+    });
+  });
+
+  /* ---- Front panel demo (a simulation, nothing is connected) ---- */
+  var press = document.getElementById("press");
+  var led = document.getElementById("led");
+  var notes = document.getElementById("notes");
+  var busy = false;
+  var timers = [];
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function note(kind, icon, title, msg) {
+    var el = document.createElement("div");
+    el.className = "note " + kind + (reduce ? "" : " enter");
+    el.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#' + icon + '"/></svg>' +
+      '<div class="t"><span></span><small>now</small></div><div class="m"></div>';
+    el.querySelector(".t span").textContent = title;
+    el.querySelector(".m").textContent = msg;
+    notes.insertBefore(el, notes.firstChild);
+    while (notes.children.length > 2) { notes.removeChild(notes.lastChild); }
+  }
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+
+  function run() {
+    if (busy) { return; }
+    busy = true;
+    press.classList.add("down");
+    setTimeout(function () { press.classList.remove("down"); }, 160);
+    led.classList.add("on");
+    note("ok", "i-check", "USB script started", "Running /mnt/user/appdata/scripts/usb-backup.sh for 1 USB drive(s).");
+    later(function () {
+      led.classList.remove("on");
+      note("ok", "i-check", "USB script finished", "Exit code 0 after 20s. Last output: snapshot 4f2c1a9e saved (full output: /var/log/usb-copy-script.log)");
+      busy = false;
+    }, 2400);
+  }
+  press.addEventListener("click", run);
+  press.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); }
+  });
+})();
+</script>
+</body>
+</html>

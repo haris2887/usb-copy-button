@@ -23,6 +23,7 @@ Origin: the project was developed in a long chat session (reverse engineering, t
 ```
 CLAUDE.md                      this file
 README.md                      user-facing readme (draft)
+index.html                     single-file landing page for GitHub Pages (serve from main, root folder); .nojekyll keeps Pages from processing it
 usb-copy-button.plg            the Unraid plugin; scripts and the settings page are embedded inline
 src/usbbtn.c                   the watcher daemon (C, libc and libdl only)
 .github/workflows/release.yml  builds the prebuilt binary and publishes a release on tag push
